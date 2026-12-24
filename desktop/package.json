@@ -1,0 +1,79 @@
+{
+  "name": "bubble",
+  "productName": "Bubble",
+  "version": "1.2.3",
+  "description": "AI assistant that does the clicking for you",
+  "author": "Wayzerr <info@wayzerr.com>",
+  "homepage": "https://wayzerr.com/bubble",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 -p never",
+    "dist:linux": "electron-builder --linux AppImage --x64 -p never"
+  },
+  "dependencies": {
+    "tesseract.js": "^6.0.0"
+  },
+  "devDependencies": {
+    "electron": "44.4.5",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.wayzerr.bubble",
+    "productName": "Bubble",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "helpers",
+        "to": "helpers"
+      },
+      {
+        "from": "tessdata",
+        "to": "tessdata"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Bubble-${version}-windows-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Utility",
+      "executableName": "bubble",
+      "artifactName": "Bubble-${version}-linux-${arch}.${ext}",
+      "synopsis": "AI assistant that does the clicking for you",
+      "maintainer": "Wayzerr <info@wayzerr.com>"
+    },
+    "asarUnpack": [
+      "node_modules/**"
+    ]
+  }
+}

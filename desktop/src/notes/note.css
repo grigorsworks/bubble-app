@@ -1,0 +1,13 @@
+:root { color-scheme: light dark; --card: #F5F3EC; --ink: #141413; --line: #E6E3D8; }
+@media (prefers-color-scheme: dark) { :root { --card: #232220; --ink: #FAF9F5; --line: #2A2927; } }
+html, body { margin: 0; background: transparent; overflow: hidden; user-select: none; }
+/* The window starts tiny and takes the note's size, so the note may never depend on the window's width. */
+#note {
+  position: absolute; left: 12px; top: 12px; box-sizing: border-box; width: max-content; max-width: 21em; padding: .7em 1em;
+  font: 500 13px/1.35 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 2px 8px rgb(0 0 0 / .28); overflow-wrap: anywhere; text-wrap: balance;
+  animation: appear .2s ease-out;
+}
+#note.clock { max-width: none; white-space: pre; font-variant-numeric: tabular-nums; }
+@keyframes appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #note { animation: none; } }

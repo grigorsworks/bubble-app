@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Bubble</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="closed">
+  <div id="logo" role="button" tabindex="0" aria-label="Open Bubble"></div>
+  <div id="pill">
+    <span id="word" role="button" tabindex="0" title="Click to talk">Ready</span>
+    <button id="pill-stop" class="bare" title="Stop" aria-label="Stop" hidden><i></i></button>
+    <button id="pill-dots" class="bare" title="Open chats" aria-label="Open chats"><i></i><i></i><i></i></button>
+  </div>
+  <div id="ask-box"></div>
+</div>
+<div id="window" hidden></div>
+<script src="logos.js"></script>
+<script src="saturn.js"></script>
+<script src="voice.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

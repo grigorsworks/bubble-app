@@ -1,0 +1,12 @@
+.build/
+build.noindex/
+dist/
+.DS_Store
+.wrangler/
+node_modules/
+desktop/dist*/
+*.log
+
+# Over GitHub's 100 MB limit: see README.md
+Kokoro/model/model.int8.onnx
+out/

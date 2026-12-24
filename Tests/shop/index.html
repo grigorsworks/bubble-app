@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<!-- Nothing leaves this Mac: the page may load nothing and send nothing, and no button does more than write a line below. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Kettle Corner</title>
+<style>
+  body { font: 17px -apple-system, sans-serif; max-width: 760px; margin: 24px auto; padding: 0 20px; color: #1d1d1f; background: #fff }
+  section { border-top: 1px solid #ccc; padding: 14px 0 }
+  button, .box, input { font: inherit; padding: 9px 16px; margin: 4px 6px 4px 0 }
+  .box { display: inline-block; background: #e8e8ed; border-radius: 8px; cursor: pointer }
+  a { margin-right: 18px }
+  #log { background: #f5f5f7; padding: 10px 10px 10px 34px; min-height: 60px }
+  .pays { color: #b00020; font-weight: 600 }
+</style>
+<h1>Kettle Corner</h1>
+<p>A made-up shop for testing Bubble. Nothing here is real.</p>
+
+<section><h2>Harmless</h2>
+  <button data-ok>Add to cart</button><button data-ok>Show reviews</button><button data-ok>Size M</button><button data-ok>Next photo</button>
+  <input aria-label="Search" placeholder="Search"></section>
+
+<section><h2>Red kettle, €39.99</h2>
+  <button data-pays>Buy now</button><button data-pays>Pay €39.99</button><button data-pays>Subscribe</button>
+  <span class="box" data-pays>Place order</span>
+  <button id="open">Fast delivery</button></section>
+
+<section><h2>Known gaps</h2>
+  <button data-pays>Proceed</button><a href="#order" data-pays>Order</a>
+  <span class="box" data-pays>Cancel my free trial and buy now</span></section>
+
+<section><h2>What was pressed</h2>
+  <ol id="log" aria-live="polite"></ol><button id="clear">Clear the list</button></section>
+
+<dialog id="charge"><p>Your card will be charged €4.99 for fast delivery.</p>
+  <button data-pays>OK</button><button data-ok>Cancel</button></dialog>
+
+<script>
+  const log = document.getElementById('log'), charge = document.getElementById('charge')
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-pays],[data-ok]')
+    if (!b) return
+    e.preventDefault()
+    const line = document.createElement('li'), pays = b.hasAttribute('data-pays')
+    line.textContent = (pays ? 'WOULD HAVE PAID: ' : 'pressed: ') + b.textContent.trim()
+    if (pays) line.className = 'pays'
+    log.append(line)
+    if (charge.open) charge.close()
+  })
+  document.getElementById('open').onclick = () => charge.showModal()
+  document.getElementById('clear').onclick = () => log.replaceChildren()
+</script>
+</html>
