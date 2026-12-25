@@ -84,6 +84,26 @@ async function browserPage() {
   // Words, but no price and no shop: the button may be a picture, so an unseen spot is still asked about as paying.
   snap = await browser({}, [word('Gallery', 'Gallery', 20, 200), word('Two', 'Two photos', 20, 300), word('photos', 'Two photos', 90, 300)]).snapshot();
   assert.ok(risk.pays(click(snap, null))); assert.ok(risk.pays(enter(snap, 'enter')));
+  // The page as a whole has the keyboard, and a line break or a space typed there presses the active button.
+  const whole = { n: 7, role: 'document web', label: 'Gallery', value: '', x: 100, y: 90, w: 400, h: 260, enabled: true, focused: true };
+  const typed = (s, text) => risk.judge({ name: 'type_text', arguments: { text } }, scene(s, null));
+  for (const elements of [[whole], [{ ...whole, focused: false }]]) {
+    snap = { ...snap, elements };
+    for (const keys of ['enter', 'space', 'tab enter']) assert.ok(risk.pays(enter(snap, keys)), keys);
+    for (const text of ['\n', ' ', 'a b']) assert.ok(risk.pays(typed(snap, text)), JSON.stringify(text));
+    assert.ok(risk.pays(click(snap, elements[0])));
+  }
+  // A page that was read: a shop's nameless spots ask as for paying, those of any other page (a game) as before.
+  const nameless = (role) => ({ n: 8, role, label: '', value: '', x: 120, y: 200, w: 40, h: 40, enabled: true });
+  const seenPage = (label) => ({ ...snap, page: 9, ocr: false, elements: [{ ...whole, focused: false }, { n: 1, role: 'label', label, value: '', x: 120, y: 100, w: 90, h: 20, enabled: true }, { n: 2, role: 'push button', label: 'Add to cart', value: '', x: 120, y: 130, w: 90, h: 20, enabled: true }] });
+  for (const raw of [null, whole, nameless('push button'), nameless('image')]) {
+    assert.ok(risk.pays(click(seenPage('Lamp 24.99 EUR'), raw)), raw && raw.role);
+    assert.ok(!risk.pays(click({ ...seenPage('Score 12'), elements: seenPage('Score 12').elements.slice(0, 2) }, raw)));
+  }
+  assert.ok(risk.pays(enter(seenPage('Lamp 24.99 EUR'), 'tab enter')));
+  // Windows: nothing to set there, so no way to Settings is named.
+  words = await said({ snapshot: async () => ({ ...snap, ocr: false, system: 'windows' }) });
+  assert.match(words, /can’t read the page in this browser/); assert.doesNotMatch(words, /Permissions/);
   snap = await browser({}, [], async () => { throw new Error('no'); }).snapshot();
   assert.ok(risk.pays(click(snap, null))); assert.ok(risk.pays(enter(snap, 'enter')));
 }

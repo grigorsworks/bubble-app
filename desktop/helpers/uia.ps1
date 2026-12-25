@@ -361,7 +361,7 @@ public static class Hands {
     // ---------- reading ----------
 
     class Pane { public AutomationElement el; public double x, y, w, h; public bool upDown, sideways; public double down, across; }
-    class Node { public AutomationElement el; public Hashtable rec; public bool off; public Pane pane; public List<Node> kids = new List<Node>(); }
+    class Node { public AutomationElement el; public Hashtable rec; public bool off; public bool web; public Pane pane; public List<Node> kids = new List<Node>(); }
 
     static readonly List<Node> known = new List<Node>(); // number n is known[n - 1]
     static Pane mainPane;
@@ -501,6 +501,7 @@ public static class Hands {
         var far = new Queue<Node>();
         var panes = new List<Pane>();
         int seen = 0, count = 0, hidden = 0;
+        int page = 0; // things inside a web page; a browser may show only its own buttons
         bool cut = false, focused = false;
         using (Cache().Activate()) {
             var roots = new List<IntPtr>();
@@ -545,6 +546,8 @@ public static class Hands {
                             if (own != null) { n.pane = own; panes.Add(own); }
                         }
                         string role = Role(c.ControlType);
+                        if (parent.web) page++;
+                        n.web = parent.web || role == "Document";
                         bool named = !string.IsNullOrEmpty(c.Name);
                         bool worth = n.off ? named && role != "Text" && !quiet.Contains(role)
                             : named || c.IsPassword || c.HasKeyboardFocus || !quiet.Contains(role);
@@ -589,6 +592,7 @@ public static class Hands {
         var result = new Hashtable();
         result["elements"] = records;
         result["truncated"] = cut;
+        result["page"] = page;
         if (mainPane != null) {
             var more = new Hashtable();
             more["up"] = mainPane.upDown && mainPane.down > 0.5;
@@ -800,7 +804,7 @@ function Get-Snapshot {
     $records.AddRange($read['elements'])
     $named = @($records | Where-Object { $_['label'] }).Count
     # Browsers and apps built like them make their tree only after the first question.
-    if ($named -lt 5 -and $class -like 'Chrome_WidgetWin*' -and -not $script:greeted.ContainsKey([string]$h)) {
+    if (($named -lt 5 -or $read['page'] -eq 0) -and $class -like 'Chrome_WidgetWin*' -and -not $script:greeted.ContainsKey([string]$h)) {
         $script:greeted[[string]$h] = $true
         Start-Sleep -Milliseconds 600
         $read = [Hands]::Read($h)
@@ -833,7 +837,7 @@ function Get-Snapshot {
     [void][Hands]::GetWindowRect($h, [ref]$r)
     $out = @{
         app = $app; exe = $exe; pid = [int]$owner; windowId = [string]$h; window = [Hands]::Title($h); dialog = ($class -eq '#32770')
-        truncated = $read['truncated']; ocr = $ocrUsed; clipboardSecret = [Hands]::PrivateClipboard()
+        system = 'windows'; page = $read['page']; truncated = $read['truncated']; ocr = $ocrUsed; clipboardSecret = [Hands]::PrivateClipboard()
         rect = @{ x = $r.Left; y = $r.Top; w = $r.Right - $r.Left; h = $r.Bottom - $r.Top }
         elements = @($records.ToArray())
     }

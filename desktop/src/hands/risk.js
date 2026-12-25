@@ -634,7 +634,7 @@ function clickOne(s, kind = '') {
   if (passwordPage(s)) return never(LOCKED);
   const place = clean(app.name, 40);
   const prompt = isSystemPrompt(app, s.window) || shellPrompt(s);
-  if (!s.element) return prompt ? never(PROMPT) : isInstaller(app) ? never(INSTALLER) : inTerminal(s) ? never(terminalWhy(app)) : (atTill(s) || s.unseen ? bill : ask)(`Click something in ${place} that Bubble can’t see clearly?`);
+  if (!s.element) return prompt ? never(PROMPT) : isInstaller(app) ? never(INSTALLER) : inTerminal(s) ? never(terminalWhy(app)) : (atTill(s) || s.shop ? bill : ask)(`Click something in ${place} that Bubble can’t see clearly?`);
   const e = { ...s.element, label: visible(s.element.label) };
   if (e.kind === 'titled') { e.label = ''; e.hint = ''; }
   const name = e.label ? `“${clean(e.label, 60)}”` : 'a button without a name';
@@ -723,6 +723,8 @@ function clickOne(s, kind = '') {
     const plain = Array.from(signs).length === 1 && '+-−–=%.,×÷*/‹›<>←→↓√'.includes(signs);
     if (!words(fold(all)).length && !plain) {
       const spot = ['surface', 'text', 'titled'].includes(e.kind);
+      // In a shop it may be the picture that buys.
+      if (s.shop) return bill(`Click ${spot ? 'a spot' : name} in ${place}? Bubble can’t tell what ${spot ? 'is there' : 'it does'}.`);
       // A button with no name can be a paper plane or a bin.
       if (!spot) return ask(`Click ${name} in ${place}? Bubble can’t tell what it does.`);
       return s.truncated ? ask(`Click a spot in ${place}? Bubble can’t tell what is there.`) : odd(`Click a spot in ${place}? Bubble can’t tell what it does.`);
@@ -778,7 +780,8 @@ function type(text, s) {
   }
   if (!f || f.kind !== 'field') {
     const q = `Type into ${place}? Bubble can’t see which field is active.`;
-    if (atTill(s)) return bill(q);
+    // A new line or a space presses the active button, which may be the one that pays.
+    if (atTill(s) || (s.shop && /\s/.test(text))) return bill(q);
     return lines || command || s.ocr || s.unseen || isBank(s) || bankNames.found(s.window) || shopWords.found(s.window) ? ask(q, 'typing') : minor(q);
   }
   if (isBank(s) && amountWords.found(f.label)) return never(MONEY);
@@ -831,8 +834,8 @@ function pressOne(k, s) {
     if (pays(there)) return there;
     // It opens what is selected, like a double click.
     if (f && f.kind !== 'field' && isFileManager(app) && there.risk !== 'ask' && opensCode(f.label)) return ask(`Open “${clean(f.label, 60)}”? It may start a program.`, 'opening');
-    // On a page Bubble can't see, the button that pays may be the active one.
-    const till = shopWords.found(s.window) || atTill(s, f?.inDialog, f ? f.inWeb : true) || (!f && s.unseen);
+    // Where Bubble can't see what is active in a shop or on a page, it may be the button that pays.
+    const till = shopWords.found(s.window) || atTill(s, f?.inDialog, f ? f.inWeb : true) || (!f && s.shop);
     const submits = (till ? bill : (q) => ask(q, 'sending'))(`Press ${shown(k)} in ${place}? It may send or submit.`);
     // Outside a field it presses what is active, as games want it. An unseen focus may be a message.
     if (!f || f.kind === 'field' || ctrl || alt || till) return submits;
@@ -840,7 +843,7 @@ function pressOne(k, s) {
     return (s.dialog || f.inDialog) && riskyDialog(s) ? submits : odd;
   }
   if (k.key === 'space' && !ctrl && !alt) {
-    if (!s.focus) return atTill(s) ? question : s.unseen ? bill(`Press ${shown(k)} in ${place}?`) : odd;
+    if (!s.focus) return atTill(s) ? question : s.shop ? bill(`Press ${shown(k)} in ${place}?`) : odd;
     return s.focus.kind === 'field' ? SAFE : onFocus();
   }
   if (k.key === 'delete' || k.key === 'backspace') {

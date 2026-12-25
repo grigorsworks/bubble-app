@@ -64,12 +64,12 @@ function moreLine(more) {
   return `There is more ${list(ways.map((w) => w[1]), 'and')}. Scroll ${list(ways.map((w) => w[0]), 'or')} to see it.`;
 }
 
-/** A browser that shows Bubble its own buttons at most, but nothing of the page. Only Linux says so, with `page`. */
+/** A browser that shows Bubble its own buttons at most, but nothing of the page: `page` counts what of it was read. */
 const blind = (snap) => snap.page === 0 && risk.isBrowser(appOf(snap));
 const NO_PAGE = (snap) => `(${snap.ocr
   ? 'This browser doesn’t let Bubble read the page itself. The words above were read from its picture, so some may be wrong or missing.'
   : `Bubble can’t read the page in this browser. What is listed above is not the page, so say that you can’t see it and don’t guess what it shows.${snap.noPicture ? ` ${snap.noPicture}` : ''}`
-} Unless the page is empty or still loading, tell the user simply: “${snap.ocr ? 'I can only read this page from a picture, so I may miss things.' : 'I can’t see this page, because the browser doesn’t show it to me.'} Open my Settings, then Permissions: it says there how to start the browser so that I can read it.” Name no commands.)`;
+} Unless the page is empty or still loading, tell the user simply: “${snap.ocr ? 'I can only read this page from a picture, so I may miss things.' : 'I can’t see this page, because the browser doesn’t show it to me.'}${snap.system === 'windows' ? '' : ' Open my Settings, then Permissions: it says there how to start the browser so that I can read it.'}” Name no commands.)`;
 
 function text(snap, limit = 16000) {
   const app = appOf(snap);
@@ -96,7 +96,11 @@ const inside = (e, p) => e.w > 0 && e.h > 0 && p.x >= e.x && p.x < e.x + e.w && 
 /** What risk.js needs to know about a reading of the screen. */
 function scene(snap, raw) {
   const app = appOf(snap);
-  const focused = snap.elements.find((e) => e.focused);
+  const unseen = blind(snap);
+  const bare = (e) => ['surface', 'titled'].includes(risk.element(e, app).kind);
+  let focused = snap.elements.find((e) => e.focused);
+  // The page as a whole has the keyboard: which button of it, Bubble can't see.
+  if (unseen && focused && bare(focused)) focused = null;
   const rows = snap.elements.filter((e) => risk.element(e, app).kind === 'row');
   const pageText = snap.elements
     .filter((e) => ['text', 'heading', 'titled', 'surface'].includes(risk.element(e, app).kind) && !rows.some((r) => r !== e && inside(r, center(e))))
@@ -105,10 +109,9 @@ function scene(snap, raw) {
   // Everything in view, to tell a shop and a payment page. A letter or a file about an order is neither.
   const page = risk.isMail(app) || risk.isEditorApp(app) || risk.isFileManager(app) ? ''
     : [...new Set(snap.elements.filter((e) => !e.offscreen).map((e) => (e.role === 'ocr' && e.hint) || e.label).filter(Boolean))].join(' | ').slice(0, 20000);
-  const unseen = blind(snap);
-  // On a page Bubble can't see, a large box without words says nothing about what lies at that spot.
-  if (unseen && raw && raw.role !== 'ocr' && ['surface', 'titled'].includes(risk.element(raw, app).kind)) raw = null;
   const shop = risk.isShop(page);
+  // On a page Bubble can't see, a large box says nothing about what lies at that spot. In a shop the page as a whole doesn't either.
+  if (raw && raw.role !== 'ocr' && bare(raw) && (unseen || (shop && /^document/i.test(raw.role)))) raw = null;
   return {
     app,
     window: clean(title, 200),
