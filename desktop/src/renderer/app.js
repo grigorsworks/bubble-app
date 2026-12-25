@@ -127,13 +127,15 @@ function question() {
     api.answer(value);
     renderAll();
   };
-  return h('div', { class: 'question', role: 'alertdialog' },
+  const drawn = h('div', { class: 'question', role: 'alertdialog' },
     h('h3', {}, ask.question || 'Is this OK?'),
     ask.detail && h('p', {}, ask.detail),
     h('div', { class: 'row' },
       h('button', { class: 'key', onclick: answer('no') }, 'No'),
       h('button', { class: 'key main', onclick: answer('yes') }, 'Yes'),
       (ask.always ?? ask.kind === 'control') && h('button', { class: 'key', onclick: answer('always') }, 'Always allow')));
+  drawn.ask = ask; // its buttons answer this question only
+  return drawn;
 }
 
 /** One press on the logo or the pill is either a click or a drag, never both. */
@@ -999,11 +1001,9 @@ const askBoxes = () => [...document.querySelectorAll('.question')].filter((el) =
 function checkAsk() {
   if (mending) return;
   clearTimeout(askTimer);
-  if (!state.ask) {
-    state.askHidden = false;
-    for (const el of askBoxes()) el.remove(); // an answered one that a fault left standing
-    return;
-  }
+  // An answered or older one that a fault left standing: its buttons would do nothing.
+  for (const el of askBoxes()) if (!state.ask || el.ask !== state.ask) el.remove();
+  if (!state.ask) { state.askHidden = false; return; }
   let boxes = askBoxes(), seen = boxes.filter(inSight).length;
   const wait = turning ? turning + TURN - performance.now() : 0;
   if (wait <= 0 && (boxes.length !== 1 || seen !== 1)) {

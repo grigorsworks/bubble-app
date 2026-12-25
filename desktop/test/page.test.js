@@ -262,3 +262,15 @@ test('an error while the window opens: it shows all the same, with the question'
   assert.equal(page.run('win.className'), '');
   assert.equal(page.inSight, 1);
 });
+test('the same question asked again while the transcript can’t be drawn: the buttons still answer it', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.run("Object.defineProperty(state.chat, 'messages', { get() { throw new TypeError('broken'); } })");
+  page.ask();
+  page.ask();
+  assert.equal(page.inSight, 1);
+  page.doc.querySelectorAll('.question button')[0].click();
+  assert.deepEqual(page.answers, ['no']);
+  assert.equal(page.inSight, 0);
+});
