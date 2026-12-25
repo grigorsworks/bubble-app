@@ -615,6 +615,69 @@ public static class Hands {
         return e;
     }
 
+    static CacheRequest nameCache;
+    static CacheRequest Names() {
+        if (nameCache != null) return nameCache;
+        var c = new CacheRequest();
+        c.TreeFilter = Automation.RawViewCondition; // plain boxes of a page have names in its code too
+        c.Add(AutomationElement.AutomationIdProperty);
+        c.Add(AutomationElement.ClassNameProperty);
+        c.Add(AutomationElement.ControlTypeProperty);
+        c.Add(AutomationElement.BoundingRectangleProperty);
+        c.Add(AutomationElement.IsPasswordProperty);
+        return nameCache = c;
+    }
+
+    // About something without a name: ids and classes in the page's code, and the address behind it. Its own, those of what
+    // is inside it, and those of a box, link or button around it. "whole" is false when the time was over first.
+    public static Hashtable About(int n, int limit) {
+        var clock = Stopwatch.StartNew();
+        var walker = TreeWalker.RawViewWalker;
+        var names = new List<string>();
+        string link = "";
+        bool whole = true;
+        int calls = 12;
+        var e = Same(n).GetUpdatedCache(Names());
+        if (e.Cached.IsPassword) throw new HandsProblem("secret", "That is a password field, which is only for you.");
+        var own = e.Cached.BoundingRectangle;
+        Func<AutomationElement, bool, bool> note = (at, around) => {
+            if (clock.ElapsedMilliseconds > limit) { whole = false; return false; }
+            if (calls-- <= 0) return false;
+            var c = at.Cached;
+            string role = Role(c.ControlType);
+            if (role == "Document" || role == "Window") return false;
+            var r = c.BoundingRectangle;
+            bool tight = !r.IsEmpty && !own.IsEmpty && r.Width * r.Height <= own.Width * own.Height * 1.6;
+            // A larger box names a whole part of the page.
+            if (around && !tight && role != "Hyperlink" && role != "Button") return true;
+            names.Add(c.AutomationId ?? "");
+            names.AddRange((c.ClassName ?? "").Split(new char[] { ' ', '\t', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            if (role == "Hyperlink" && link.Length == 0) {
+                try { link = (at.GetCurrentPropertyValue(ValuePattern.ValueProperty) as string) ?? ""; } catch (Exception) { }
+            }
+            return true;
+        };
+        try {
+            if (note(e, false)) {
+                int i = 0;
+                for (var kid = walker.GetFirstChild(e, Names()); kid != null && i < 3; kid = walker.GetNextSibling(kid, Names()), i++) {
+                    if (!note(kid, false)) break;
+                    int j = 0;
+                    for (var inner = walker.GetFirstChild(kid, Names()); inner != null && j < 2; inner = walker.GetNextSibling(inner, Names()), j++) if (!note(inner, false)) break;
+                }
+                var up = walker.GetParent(e, Names());
+                for (int k = 0; k < 3 && up != null && note(up, true); k++) up = walker.GetParent(up, Names());
+            }
+        } catch (Exception) { whole = false; }
+        names.RemoveAll(x => x.Trim().Length == 0);
+        string code = string.Join(" | ", names.ToArray());
+        var result = new Hashtable();
+        result["code"] = code.Length > 1000 ? code.Substring(0, 1000) : code;
+        result["link"] = link.Length > 2000 ? link.Substring(0, 2000) : link;
+        result["whole"] = whole;
+        return result;
+    }
+
     // Right before a click: what was read at this place must still be at this place.
     static void CheckPlace(IntPtr window, int x, int y) {
         int found = 0;
@@ -737,7 +800,7 @@ function Get-Picture($h) {
 }
 
 $script:ocr = $null
-function Get-Words($h) {
+function Start-Reader {
     if ($script:ocr -eq $null) {
         Add-Type -AssemblyName System.Runtime.WindowsRuntime
         [void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
@@ -747,13 +810,57 @@ function Get-Words($h) {
                 $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
         $script:ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
     }
+}
+
+# The lines of text in a picture. $ms: how long it may take in all.
+function Read-Picture($bmp, $ms) {
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    Start-Reader
     # Null when none of the user's languages has Windows text reading installed.
-    if ($script:ocr -eq $null) { return @() }
+    if ($script:ocr -eq $null) { return }
     function Wait-For($op, $type) {
         $task = $script:asTask.MakeGenericMethod($type).Invoke($null, @($op))
-        if (-not $task.Wait(3000)) { throw 'Reading the picture took too long.' }
+        if (-not $task.Wait([int][Math]::Max(1, $ms - $clock.ElapsedMilliseconds))) { throw 'Reading the picture took too long.' }
         return $task.Result
     }
+    $memory = New-Object System.IO.MemoryStream
+    $bmp.Save($memory, [System.Drawing.Imaging.ImageFormat]::Png)
+    $memory.Position = 0
+    $stream = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($memory)
+    $decoder = Wait-For ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $soft = Wait-For ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $result = Wait-For ($script:ocr.RecognizeAsync($soft)) ([Windows.Media.Ocr.OcrResult])
+    $memory.Dispose()
+    foreach ($row in $result.Lines) { $row }
+}
+
+# The words drawn on one button, one line each. Only its part of the picture is read, and nothing is kept.
+function Get-Drawn($h, $x, $y, $w, $ht) {
+    $pic = Get-Picture $h
+    try {
+        $left = [Math]::Max(0, $x - $pic.x); $top = [Math]::Max(0, $y - $pic.y)
+        $w = [Math]::Min($w, $pic.w - $left); $ht = [Math]::Min($ht, $pic.h - $top)
+        if ($w -lt 8 -or $ht -lt 8) { return '' }
+        # Small letters are read better enlarged, and Windows reads nothing in a very small picture.
+        $scale = 1
+        if ($ht -le 60) { $scale = 3 } elseif ($ht -le 150) { $scale = 2 }
+        $room = 24
+        $bmp = New-Object System.Drawing.Bitmap([int]($w * $scale + 2 * $room), [int]($ht * $scale + 2 * $room), [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.Clear($pic.bitmap.GetPixel([int]($left + [Math]::Min(3, $w - 1)), [int]($top + $ht / 2)))
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $to = New-Object System.Drawing.Rectangle($room, $room, [int]($w * $scale), [int]($ht * $scale))
+        $from = New-Object System.Drawing.Rectangle([int]$left, [int]$top, [int]$w, [int]$ht)
+        $g.DrawImage($pic.bitmap, $to, $from, [System.Drawing.GraphicsUnit]::Pixel)
+        $g.Dispose()
+    } finally { $pic.bitmap.Dispose() }
+    try { $lines = @(Read-Picture $bmp 2500 | ForEach-Object { [string]$_.Text }) } finally { $bmp.Dispose() }
+    return ($lines -join "`n")
+}
+
+function Get-Words($h) {
+    Start-Reader
+    if ($script:ocr -eq $null) { return @() }
     $pic = Get-Picture $h
     $max = [int][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
     $scale = [Math]::Min(1.0, $max / [Math]::Max($pic.w, $pic.h))
@@ -762,17 +869,9 @@ function Get-Words($h) {
         $bmp = New-Object System.Drawing.Bitmap($pic.bitmap, [int]($pic.w * $scale), [int]($pic.h * $scale))
         $pic.bitmap.Dispose()
     }
-    $ms = New-Object System.IO.MemoryStream
-    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-    $bmp.Dispose()
-    $ms.Position = 0
-    $stream = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($ms)
-    $decoder = Wait-For ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-    $soft = Wait-For ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-    $result = Wait-For ($script:ocr.RecognizeAsync($soft)) ([Windows.Media.Ocr.OcrResult])
-    $ms.Dispose()
+    try { $rows = @(Read-Picture $bmp 9000) } finally { $bmp.Dispose() }
     $found = @()
-    foreach ($row in $result.Lines) {
+    foreach ($row in $rows) {
         foreach ($word in $row.Words) {
             $b = $word.BoundingRect
             $found += @{ label = [string]$word.Text; hint = [string]$row.Text
@@ -905,6 +1004,19 @@ function Invoke-Request($req) {
             if ($n -gt [Hands]::Count -and $n -le ([Hands]::Count + $script:words)) { return @{ done = $false } }
             Use-Window
             return @{ done = [Hands]::Press($n) }
+        }
+        'about' {
+            $n = [int]$req.n
+            if ($n -gt [Hands]::Count) { return @{ code = ''; link = ''; whole = $true } }
+            return [Hands]::About($n, 400)
+        }
+        'drawn' {
+            $h = [Hands]::Front($self)
+            # Only the window that was read.
+            if ($h -eq [IntPtr]::Zero -or $h -ne $script:window) { Stop-With 'not_front' 'Another window is in front now, so Bubble took no picture. Read the screen again.' }
+            [Hands]::Reachable($h)
+            if ([Hands]::GetForegroundWindow() -eq $h) { Test-Secret }
+            return @{ words = [string](Get-Drawn $h ([int]$req.x) ([int]$req.y) ([int]$req.w) ([int]$req.h)) }
         }
         'reveal' {
             Test-User

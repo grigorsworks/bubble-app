@@ -6,7 +6,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const TIMEOUTS = { snapshot: 20000, press: 8000, reveal: 10000, type: 60000, open_app: 20000, capture: 10000 };
+const TIMEOUTS = { snapshot: 20000, press: 8000, reveal: 10000, type: 60000, open_app: 20000, capture: 10000, about: 5000, drawn: 8000 };
 // The helper builds a part of itself when it starts, which a slow computer or virus scanner can stretch.
 const START_TIME = Number(process.env.BUBBLE_HELPER_START_MS) || 45000;
 
@@ -130,6 +130,9 @@ module.exports = {
   scroll: (direction, amount) => send('scroll', { direction, amount }),
   openApp: (name) => send('open_app', { name }),
   openUrl: (url) => send('open_url', { url }),
+  // About something without a name: its names in the page's code, the address behind it, and the words drawn on it.
+  about: (n) => send('about', { n }),
+  drawnOn: async ({ x, y, w, h }) => (await send('drawn', { x, y, w, h })).words,
   capture: async () => Buffer.from((await send('capture')).png, 'base64'),
   mark: async () => (await send('mark')).idle,
   touched: async () => (await send('touched')).touched,

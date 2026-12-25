@@ -39,13 +39,14 @@ function getWorker() {
   return workerPromise;
 }
 
-async function recognize(png) {
+/** `rectangle`: {left, top, width, height}, to read only that part. */
+async function recognize(png, rectangle) {
   const worker = await getWorker();
   let timer;
   const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Reading the picture took too long.')), LIMIT); });
   let data;
   try {
-    ({ data } = await Promise.race([worker.recognize(png, {}, { blocks: true }), late]));
+    ({ data } = await Promise.race([worker.recognize(png, rectangle ? { rectangle } : {}, { blocks: true }), late]));
   } catch (err) {
     // A stuck or broken reader is replaced by a new one next time.
     close().catch(() => {});
@@ -68,8 +69,8 @@ async function recognize(png) {
 }
 
 // One picture at a time.
-function words(pngBuffer) {
-  const job = queue.then(() => recognize(pngBuffer));
+function words(pngBuffer, rectangle) {
+  const job = queue.then(() => recognize(pngBuffer, rectangle));
   queue = job.catch(() => {});
   return job;
 }

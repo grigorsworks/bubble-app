@@ -372,6 +372,12 @@ class Assistant extends EventEmitter {
     }
     this._check(t);
 
+    // Something without a name is looked at more closely first, so that the question is there at once.
+    if (this.hands.prepare) {
+      await within(this.limits.screen * 2, t.abort.signal, () => this.hands.prepare(call, t.abort.signal), null).catch(() => {});
+      this._check(t);
+      if (String(this.hands.describe(call)) !== title) return changed();
+    }
     let verdict = this._judge(call);
     const needsControl = verdict.risk === 'control' || (verdict.risk !== 'never' && ACTING.has(call.name));
     if (needsControl && !t.mayControl && !this.settings.alwaysControl) {

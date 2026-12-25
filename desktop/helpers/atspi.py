@@ -7,6 +7,7 @@ One JSON object per line in, one per line out:
   {"id": 3, "cmd": "focus", "skip": [pid]}
   {"id": 4, "cmd": "reveal", "n": 4}
   {"id": 5, "cmd": "same", "n": 4}
+  {"id": 6, "cmd": "about", "n": 4}
 Run once with --clipboard it only says which kinds of data the clipboard holds.
 Only these fixed commands exist. Nothing received is ever run as code or as a
 shell line.
@@ -224,6 +225,8 @@ BARS = roles("SCROLL_BAR")
 PASSWORD = roles("PASSWORD_TEXT")
 WEB = roles("DOCUMENT_WEB")
 MAIN_WINDOWS = roles("FRAME", "WINDOW")
+LINKS = roles("LINK")
+SAYS_MORE = roles("LINK", "PUSH_BUTTON", "BUTTON")
 
 
 class Known:
@@ -429,6 +432,65 @@ def same(request):
     return {"done": True}
 
 
+ABOUT_SECONDS = 0.4
+
+
+def about(request):
+    """What the page's code calls something without a name, and the address behind it.
+
+    Its own id and classes, those of what is inside it, and those of a box, link or button around it.
+    "whole" is false when the time was over first."""
+    known, _ = known_thing(request)
+    if known.secret:
+        raise Problem("That is a password field, which is only for you.", "secret")
+    end = time.monotonic() + ABOUT_SECONDS
+    names, links = [], []
+    left, whole = 12, True
+    size = known.box["w"] * known.box["h"] if known.box else 0
+
+    def note(acc, around=False):
+        nonlocal left, whole
+        if time.monotonic() > end:
+            whole = False
+            return False
+        if left <= 0 or acc is None:
+            return False
+        left -= 1
+        role = safe(acc.get_role)
+        if role is None or role in PANES or role in MAIN_WINDOWS:
+            return False
+        if around and role not in SAYS_MORE:
+            # A larger box names a whole part of the page.
+            box = extents(acc)
+            if box is None or box["w"] * box["h"] > size * 1.6:
+                return True
+        found = safe(acc.get_attributes, {})
+        for name in [found.get("id") or ""] + str(found.get("class") or "").split():
+            if name.strip():
+                names.append(clean(name))
+        if role in LINKS and not links:
+            address = safe(lambda: acc.get_hyperlink().get_uri(0), "")
+            if address:
+                links.append(str(address)[:2000])
+        return True
+
+    acc = known.acc
+    if note(acc):
+        for i in range(min(safe(acc.get_child_count, 0), 3)):
+            kid = safe(lambda: acc.get_child_at_index(i))
+            if not note(kid):
+                break
+            for j in range(min(safe(kid.get_child_count, 0), 2)):
+                if not note(safe(lambda: kid.get_child_at_index(j))):
+                    break
+        up = safe(acc.get_parent)
+        for _ in range(3):
+            if not note(up, True):
+                break
+            up = safe(up.get_parent)
+    return {"code": " | ".join(names)[:1000], "link": links[0] if links else "", "whole": whole}
+
+
 def press(request):
     known, state_set = known_thing(request)
     acc = known.acc
@@ -535,7 +597,7 @@ def clipboard():
         return None
 
 
-COMMANDS = {"snapshot": snapshot, "press": press, "focus": focus, "reveal": reveal, "same": same}
+COMMANDS = {"snapshot": snapshot, "press": press, "focus": focus, "reveal": reveal, "same": same, "about": about}
 
 
 def main():

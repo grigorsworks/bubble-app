@@ -15,6 +15,9 @@ $a = New-Object System.Windows.Forms.TextBox; $a.Multiline = $true; $a.Height = 
 $b = New-Object System.Windows.Forms.RichTextBox; $b.Height = 90; Box $b 'Rich' 'rich 4712' 110
 $c = New-Object System.Windows.Forms.TextBox; Box $c 'One line' 'single 4713' 210
 $d = New-Object System.Windows.Forms.TextBox; $d.UseSystemPasswordChar = $true; Box $d 'Password' 'made-up 4714' 250
+$g = New-Object System.Windows.Forms.Button; $g.Name = 'buyNowButton'; $g.Top = 300; $g.Width = 240; $g.Height = 100
+$i = New-Object System.Drawing.Bitmap(200, 80); $p = [System.Drawing.Graphics]::FromImage($i); $p.Clear([System.Drawing.Color]::White)
+$p.DrawString('Buy now', (New-Object System.Drawing.Font('Arial', 26)), [System.Drawing.Brushes]::Black, 8, 14); $p.Dispose(); $g.Image = $i; $f.Controls.Add($g)
 $f.Add_Shown({ $f.Activate() })
 [void]$f.ShowDialog()`);
   const form = spawn(shell, ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', file], { stdio: 'ignore' }); // windowsHide would hide the form too
@@ -32,5 +35,14 @@ $f.Add_Shown({ $f.Activate() })
     for (const text of ['plain 4711', 'rich 4712', 'single 4713']) assert.ok(read.some((e) => e.value.includes(text) && e.editable === true), `${text} is missing: ${all.slice(0, 2000)}`);
     assert.ok(read.some((e) => e.secret), 'the password field was not seen as one');
     assert.ok(!all.includes('4714'), 'the password was read');
+    // A button without a name, looked at more closely.
+    const win = require('../src/hands/win.js');
+    try {
+      const snap = await win.snapshot(), bare = snap.elements.find((e) => e.role === 'Button' && !e.label && e.w > 200);
+      assert.ok(bare, `the button without a name is missing: ${JSON.stringify(snap.elements).slice(0, 1500)}`);
+      const about = await win.about(bare.n);
+      assert.ok(about.code.split(' | ').includes('buyNowButton') && about.whole, JSON.stringify(about));
+      assert.match(await win.drawnOn(bare), /buy\s*now/i);
+    } finally { win.stop(); }
   } finally { form.kill(); }
 });

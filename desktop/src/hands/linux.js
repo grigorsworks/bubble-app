@@ -9,7 +9,7 @@ const path = require('path');
 const readline = require('readline');
 const { cleanEnv } = require('../clean-env');
 
-const TIMEOUTS = { snapshot: 9000, press: 6000, focus: 4000, reveal: 6000, same: 4000 };
+const TIMEOUTS = { snapshot: 9000, press: 6000, focus: 4000, reveal: 6000, same: 4000, about: 3000 };
 const running = new Set(); // input and screenshot programs that stop() ends
 let helper = null;
 let nextId = 1;
@@ -495,6 +495,9 @@ async function press(n) {
   }
 }
 
+/** About something without a name: its names in the page's code and the address behind it. */
+const about = (n) => ask('about', { n: Number(n) });
+
 // Scrolls element n into view; false when that did not work.
 const reveal = async (n) => (await ask('reveal', { n: Number(n) })).done === true;
 
@@ -628,8 +631,10 @@ async function uncovered(win) {
 }
 const COVERED = 'Something lies over that window, so Bubble took no picture. Bring the window to the front with nothing over it, then ask again.';
 
-/** Only looks: no window is brought to the front for it, and no other window may be in the picture. */
-async function capture() {
+/** Only looks: no window is brought to the front for it, and no other window may be in the picture.
+    `part` ({x, y, w, h} from the window's corner): only that button, enlarged so that small letters can be read. It gives
+    {png, whole}; `whole` when the tool can only take the window, which `mayWhole` has to allow. */
+async function capture(part = null, mayWhole = true) {
   const since = stops;
   const win = await findTarget();
   if (!lastSnapshot) await snapshot().catch(() => {});
@@ -643,7 +648,9 @@ async function capture() {
     : !!win && await quiet('xdotool', ['getactivewindow']) === win.id;
   const front = (args) => (inFront ? args : null);
   const place = win && await windowPlace(win.id);
+  const larger = part && (part.h <= 60 ? 300 : part.h <= 150 ? 200 : 100);
   const tools = [
+    ...(part && win ? [['import', ['-window', win.id, '-crop', `${part.w}x${part.h}+${Math.max(0, part.x)}+${Math.max(0, part.y)}`, '+repage', '-resize', `${larger}%`, file], true]] : []),
     // Exactly the window. Without its id, import would wait for the user to drag a box.
     ['import', win ? ['-window', win.id, file] : null],
     ['scrot', front(['-u', file]) || (place && place.x >= 0 && place.y >= 0 ? ['-a', `${place.x},${place.y},${place.w},${place.h}`, file] : null)],
@@ -651,15 +658,15 @@ async function capture() {
     ['spectacle', front(['-a', '-b', '-n', '-o', file])],
   ];
   try {
-    for (const [tool, args] of tools) {
+    for (const [tool, args, cut] of tools) {
       checkStopped(since);
-      if (!args || !onPath(tool)) continue;
+      if (!args || !onPath(tool) || (part && !cut && !mayWhole)) continue;
       await quiet(tool, args, { timeout: 10000 });
       const data = await fs.promises.readFile(file).catch(() => null);
       if (data && data.subarray(0, 8).equals(PNG)) {
         // Something may have popped up in that moment.
         if (win && !(await uncovered(win))) throw new Error(COVERED);
-        return data;
+        return part ? { png: data, whole: !cut } : data;
       }
       await fs.promises.rm(file, { force: true });
     }
@@ -752,4 +759,4 @@ async function missing() {
   return out;
 }
 
-module.exports = { snapshot, press, reveal, clickAt, typeText, keys, scroll, openApp, openUrl, capture, stop, userTouched, missing, limits, xorgChoice, handBack };
+module.exports = { snapshot, press, about, reveal, clickAt, typeText, keys, scroll, openApp, openUrl, capture, stop, userTouched, missing, limits, xorgChoice, handBack };
