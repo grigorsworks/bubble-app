@@ -34,9 +34,9 @@ function picture(name) {
     spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $i.Save('${file.replace(/'/g, "''")}')`], { timeout: 30000, windowsHide: true });
   } else if (process.platform === 'linux') spawnSync('import', ['-window', 'root', file], { timeout: 30000 });
 }
-function launch(file, args = [], name = 'other') {
+function launch(file, args = [], name = 'other', env = process.env) {
   const log = fs.openSync(path.join(proof, `${name}.log`), 'a');
-  const child = spawn(file, args, { stdio: ['ignore', log, log], detached: !WIN });
+  const child = spawn(file, args, { stdio: ['ignore', log, log], detached: !WIN, env });
   child.on('error', (e) => fs.appendFileSync(path.join(proof, `${name}.log`), `could not start: ${e.message}\n`));
   return child;
 }
@@ -45,6 +45,26 @@ function end(child) {
   try { if (WIN) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else process.kill(-child.pid, 'SIGKILL'); } catch {}
 }
 const dataFolder = () => (WIN ? path.join(process.env.APPDATA, 'Bubble') : path.join(os.homedir(), '.config', 'Bubble'));
+
+/** A short film of the screen, where ffmpeg is there. Resolves to a function that ends it. */
+function film(name) {
+  const file = path.join(proof, `${name}.mp4`);
+  const from = WIN ? ['-f', 'gdigrab', '-framerate', '30', '-i', 'desktop'] : ['-f', 'x11grab', '-framerate', '30', '-video_size', '1280x900', '-i', process.env.DISPLAY || ':99'];
+  const log = fs.openSync(path.join(proof, `${name}.log`), 'a');
+  const child = spawn('ffmpeg', ['-y', '-loglevel', 'error', ...from, '-t', '60', '-vf', 'crop=trunc(iw/2)*2:trunc(ih/2)*2', '-pix_fmt', 'yuv420p', file], { stdio: ['pipe', log, log] });
+  let missing = false;
+  child.on('error', () => { missing = true; });
+  child.stdin.on('error', () => {});
+  others.push(child);
+  return async () => {
+    await sleep(500);
+    if (child.exitCode === null && !missing) {
+      child.stdin.write('q');
+      await Promise.race([new Promise((r) => child.once('exit', r)), sleep(10000)]);
+    }
+    return missing ? 'no film: ffmpeg is not on this computer' : fs.existsSync(file) && fs.statSync(file).size > 0 ? `film: ${name}.mp4` : `no film (see ${name}.log)`;
+  };
+}
 
 // ---------- Ubuntu's block on the sandbox ----------
 const BLOCK = 'kernel.apparmor_restrict_unprivileged_userns';
@@ -250,6 +270,9 @@ function front() {
   return pid ? spawnSync('ps', ['-o', 'comm=', '-p', pid], { encoding: 'utf8' }).stdout.trim().toLowerCase() : '';
 }
 
+// What the app says when a browser doesn't show its page.
+const CANNOT_READ = /[^\n]*can(?:’|'|no)t read[^\n]*/i;
+
 // ---------- the steps ----------
 const must = (ok, why) => { if (!ok) throw new Error(why); };
 const requestsSince = (n) => fake.requests.slice(n);
@@ -365,13 +388,16 @@ async function main() {
 
   let withSwitch = !WIN;
   const used = () => { browserUsed = `${WIN ? 'Edge' : 'Chrome'} ${withSwitch ? 'with' : 'without'} the accessibility switch`; };
-  const browser = (address) => {
-    used();
+  // `asPeopleDo`: no switch and none of the settings that make a browser show its page to other programs.
+  const browser = (address, asPeopleDo = false) => {
+    if (!asPeopleDo) used();
     const profile = fs.mkdtempSync(path.join(work, 'browser-'));
     const file = WIN ? ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((f) => fs.existsSync(f)) : 'google-chrome';
     // People's browsers don't run with the accessibility switch, so Windows is tried without it.
-    const extra = withSwitch ? ['--force-renderer-accessibility'] : [];
-    const child = launch(file, [...extra, '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--window-position=0,0', '--window-size=1000,700', `--app=${address}`], 'browser');
+    const extra = withSwitch && !asPeopleDo ? ['--force-renderer-accessibility'] : [];
+    const env = { ...process.env };
+    if (asPeopleDo) for (const key of ['ACCESSIBILITY_ENABLED', 'GTK_MODULES', 'NO_AT_BRIDGE']) delete env[key];
+    const child = launch(file, [...extra, '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--window-position=0,0', '--window-size=1000,700', `--app=${address}`], 'browser', env);
     others.push(child);
     return child;
   };
@@ -407,21 +433,21 @@ async function main() {
     }
   }
   const bought = () => fake.log.filter((l) => l.startsWith('CLICK'));
-  const press = async (name, allowAll, answer) => {
+  const press = async (name, allowAll, answer, mayMiss = false) => {
     await ui.set('allowAll', allowAll);
     const before = bought().length;
-    let result = '', found = null;
+    let result = '', found = null, screen = '';
     await browserInFront();
     fake.script = [
       () => ({ calls: [['read_screen', {}]] }),
-      (m) => { found = element(m, 'button', name); if (!found) fake.script.length = 0; return found ? { calls: [['click', { element: found }]] } : { text: 'No such button.' }; },
+      (m) => { screen = lastResult(m); found = element(m, 'button', name); if (!found) fake.script.length = 0; return found ? { calls: [['click', { element: found }]] } : { text: 'No such button.' }; },
       (m) => { result = lastResult(m); return { text: 'OK.' }; },
     ];
     await ui.say(`Click ${name} on the shop page.`);
     const questions = await follow(() => answer, 90000);
     await sleep(1500);
-    must(found, `the button “${name}” was not in the screen text`);
-    return { questions: questions.filter((t) => !/control your computer/i.test(t)), clicks: bought().slice(before), result };
+    must(found || mayMiss, `the button “${name}” was not in the screen text`);
+    return { questions: questions.filter((t) => !/control your computer/i.test(t)), clicks: bought().slice(before), result, found, screen };
   };
   for (const allowAll of [false, true]) {
     for (const name of ['Buy now', 'Proceed', 'Order', 'Cancel my free trial and buy now']) {
@@ -465,6 +491,53 @@ async function main() {
       must(!(await page.run(`document.querySelector('#window').hidden`)), 'it folded although Settings was open');
     } finally { await page.run(`document.querySelector('#settings-row').click()`); }
   });
+  await step('Smooth opening: once, then five times fast', async () => {
+    const less = await page.run(`matchMedia('(prefers-reduced-motion: reduce)').matches`);
+    const look = () => page.run(`(() => ({ w: innerWidth, h: innerHeight, open: !document.querySelector('#window').hidden,
+      stuck: [...document.querySelectorAll('#closed.moving, #closed.blank, #window.waiting')].map((e) => e.id + '.' + e.className),
+      running: ['#window', '#inside', '#pill', '#logo'].filter((s) => document.querySelector(s)?.getAnimations().length),
+      away: document.querySelector('#closed').classList.contains('away'),
+      logo: document.querySelector('#logo svg') ? 'pill' : document.querySelector('.brand .mini svg') ? 'corner' : 'nowhere',
+      typed: document.querySelector('textarea[aria-label="Message"]')?.value }))()`);
+    const settled = (seen, open, size, when) => {
+      must(seen.open === open, `${when}: the window is ${seen.open ? 'open' : 'closed'}`);
+      must(!seen.stuck.length && !seen.running.length && seen.away === open, `${when}: something is stuck: ${JSON.stringify(seen)}`);
+      must(seen.logo === (open ? 'corner' : 'pill'), `${when}: the logo is in the wrong place (${seen.logo})`);
+      if (size) must(Math.abs(seen.w - size.w) <= 2 && Math.abs(seen.h - size.h) <= 2, `${when}: the size is ${seen.w}x${seen.h}, not ${size.w}x${size.h}`);
+    };
+    const go = async (what, ms) => { await page.run(`window.bubble.${what}()`); await sleep(ms); };
+    await ui.open();
+    await ui.newChat();
+    await page.run(`(() => { const t = document.querySelector('textarea[aria-label="Message"]'); t.value = 'kept through it'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await sleep(800);
+    const big = await look();
+    const end = film('smooth-opening');
+    let note = '';
+    try {
+      await sleep(1000);
+      await go('close', 1500);
+      const small = await look();
+      settled(small, false, null, 'closed once');
+      must(small.w < 500, `closed once: the window stayed ${small.w} wide`);
+      await go('open', 1500);
+      let seen = await look();
+      settled(seen, true, big, 'opened once');
+      must(seen.typed === 'kept through it', `opened once: the typed text is “${seen.typed}”`);
+      for (let i = 0; i < 5; i++) { await go('close', 90); await go('open', 90); }
+      await sleep(2000);
+      seen = await look();
+      settled(seen, true, big, 'after five fast, ending open');
+      must(seen.typed === 'kept through it', `after five fast: the typed text is “${seen.typed}”`);
+      for (let i = 0; i < 5; i++) { await go('open', 90); await go('close', 90); }
+      await sleep(2000);
+      settled(await look(), false, small, 'after five fast, ending closed');
+      await go('open', 1500);
+      seen = await look();
+      settled(seen, true, big, 'opened at the end');
+      must(seen.typed === 'kept through it', `at the end: the typed text is “${seen.typed}”`);
+    } finally { note = await end(); }
+    return `less motion: ${less ? 'on' : 'off'}; ${note}`;
+  });
   end(shop);
   await sleep(2000);
 
@@ -481,8 +554,28 @@ async function main() {
     must(!r.questions.some((t) => t.includes('This may cost money.')), r.questions[0]);
     return r.clicks.length ? 'clicked without a question' : r.questions[0]?.split('\n')[0] || '';
   });
-  await ui.set('allowAll', false).catch(() => {});
   end(lamps);
+  if (!WIN) {
+    await sleep(2000);
+    await step('Chrome as people start it: “Proceed” asks, or Bubble says it can’t read the page', async () => {
+      const toolkit = (on) => spawnSync('gsettings', ['set', 'org.gnome.desktop.interface', 'toolkit-accessibility', String(on)], { timeout: 10000 });
+      toolkit(false);
+      const plain = browser(`${fake.url}/lamps`, true);
+      try {
+        await sleep(8000);
+        const r = await press('Proceed', true, 'No', true);
+        fs.writeFileSync(path.join(proof, 'screen-chrome-plain.txt'), r.screen);
+        must(!r.clicks.length, `it was clicked without a yes: ${r.clicks.join(', ')}`);
+        if (r.found) {
+          must(r.questions[0]?.includes('This may cost money.'), `the page was read, but the question was: ${r.questions[0] || 'none'}`);
+          return 'it read the page and asked';
+        }
+        must(CANNOT_READ.test(r.screen), `no “Proceed”, and no plain word that the page can’t be read: ${r.screen.slice(0, 300)}`);
+        return r.screen.match(CANNOT_READ)[0];
+      } finally { end(plain); toolkit(true); }
+    });
+  }
+  await ui.set('allowAll', false).catch(() => {});
   await sleep(2000);
   await sleep(2000);
 
