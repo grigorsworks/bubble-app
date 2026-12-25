@@ -6,7 +6,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 
 class Node {
   constructor(tag, text) { Object.assign(this, { tagName: String(tag).toUpperCase(), text, kids: [], up: null, attrs: {}, on: {}, className: '', dataset: {}, scrollTop: 0, scrollHeight: 0, clientHeight: 0, value: '', disabled: false, offsetHeight: 0 });
-    this.style = { setProperty() {} };
+    this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
     const has = () => this.className.split(' ').filter(Boolean);
     this.classList = { add: (...n) => { this.className = [...new Set([...has(), ...n])].join(' '); }, remove: (...n) => { this.className = has().filter((x) => !n.includes(x)).join(' '); },
       contains: (n) => has().includes(n), toggle: (n, on) => (on ? this.classList.add(n) : this.classList.remove(n)) }; }
@@ -25,8 +25,16 @@ class Node {
   click() { this.fire('click'); }
   closest(what) { for (let n = this; n; n = n.up) if (n.tagName !== '#TEXT' && n.fits(what)) return n; return null; }
   // Drawn: in the page and nothing around it hidden, as style.css says it.
-  getClientRects() { let n = this; for (; n.up; n = n.up) if (n.hidden) return []; return n.tagName === 'DOCUMENT' ? [{}] : []; }
-  get out() { for (let n = this; n; n = n.up) if (n.classList.contains('waiting') || (n.id === 'closed' && (n.classList.contains('away') || n.classList.contains('blank')))) return true; return false; }
+  getClientRects() { let n = this; for (; n.up; n = n.up) if (n.hidden || (n.id === 'closed' && (n.classList.contains('away') || n.classList.contains('blank')))) return []; return n.tagName === 'DOCUMENT' ? [{}] : []; }
+  get parentElement() { return this.up; }
+  getAnimations() { return this.motions || []; }
+  /** `stuck`: hidden although no rule says so, as seen on Linux. */
+  get look() {
+    let visibility = 'visible';
+    for (let n = this; n; n = n.up) { if (n.style.visibility) { visibility = n.style.visibility; break; } if (n.stuck) { visibility = 'hidden'; break; } }
+    return { visibility, opacity: this.style.opacity ?? this.opacity ?? (this.classList.contains('waiting') ? '0' : '1') };
+  }
+  get out() { if (this.look.visibility !== 'visible') return true; for (let n = this; n; n = n.up) if (n.look.opacity === '0') return true; return false; }
   get isConnected() { let n = this; while (n.up) n = n.up; return n.tagName === 'DOCUMENT'; }
   remove() { if (this.up) this.up.kids = this.up.kids.filter((k) => k !== this); this.up = null; }
   focus() {} select() {} scrollIntoView() {} setPointerCapture() {}
@@ -70,7 +78,7 @@ async function start(waiting = null) {
   };
   const Saturn = { mount() {}, move() {}, show() {}, hear() {}, glow: () => new Node('i'), svg: () => '' };
   const box = vm.createContext({ document: doc, location: { search: '' }, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, performance: { now: () => performance.now() + 1000 }, console: { ...console, error: (...a) => errors.push(a.map(String).join(' ')) },
-    matchMedia: () => ({ matches: false }), getComputedStyle: (n) => ({ visibility: n.out ? 'hidden' : 'visible' }), requestAnimationFrame: (f) => setTimeout(f, 1), addEventListener() {}, removeEventListener() {}, innerWidth: 100, innerHeight: 100, Saturn, Logos: new Proxy({}, { get: () => '' }),
+    matchMedia: () => ({ matches: false }), getComputedStyle: (n) => n.look, requestAnimationFrame: (f) => setTimeout(f, 1), addEventListener() {}, removeEventListener() {}, innerWidth: 100, innerHeight: 100, Saturn, Logos: new Proxy({}, { get: () => '' }),
     Motion: require('../src/renderer/motion'), navigator: {} });
   box.window = box; box.bubble = api;
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8'), box);
@@ -273,4 +281,65 @@ test('the same question asked again while the transcript can’t be drawn: the b
   page.doc.querySelectorAll('.question button')[0].click();
   assert.deepEqual(page.answers, ['no']);
   assert.equal(page.inSight, 0);
+});
+const SPOT = { x: 0, y: 0, w: 10, h: 10, width: 100, height: 100 };
+const notes = (page) => page.run("past.join(' | ')");
+test('the window and the bubble are never hidden with something that is inherited', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'style.css'), 'utf8');
+  for (const [, rule, body] of css.replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (/#window\.waiting|#closed\.(away|blank)/.test(rule)) assert.doesNotMatch(body, /visibility|pointer-events/, rule);
+  }
+});
+test('the inside stays hidden after opening, no question: it is counted, shown, and let go at the next closing', async () => {
+  const page = await start();
+  page.tell('open', { open: false, round: 3, spot: SPOT });
+  await tick(560);
+  const inside = page.doc.querySelector('#inside');
+  inside.stuck = true;
+  await page.tell('open', { open: true, round: 4, spot: SPOT });
+  assert.equal(page.run("turned.missing.join()"), 'inside');
+  assert.match(notes(page), /HIDDEN inside/);
+  assert.ok(!inside.out);
+  inside.stuck = false;
+  await page.tell('open', { open: false, round: 5, spot: SPOT });
+  assert.equal(inside.style.visibility, undefined);
+  assert.equal(page.run("turned.missing.join()"), '');
+});
+test('the same with a question: it comes into sight, and is not drawn again and again', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.doc.querySelector('#inside').stuck = true;
+  page.ask();
+  assert.equal(page.inSight, 1);
+  await tick(1200);
+  assert.equal(page.run('mends'), 1);
+  YES(page).click();
+  assert.deepEqual(page.answers, ['yes']);
+});
+test('the pill stays hidden after closing: it is counted and shown, also the question under it', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.ask();
+  page.doc.querySelector('#pill').stuck = page.doc.querySelector('#ask-box').stuck = true;
+  await page.tell('open', { open: false, round: 3, spot: SPOT });
+  assert.match(page.run("turned.missing.join()"), /pill,ask-box/);
+  assert.ok(!page.doc.querySelector('#pill').out);
+  assert.equal(page.inSight, 1);
+});
+test('a question that is only just fading in is no fault; one that stays clear is', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.ask();
+  const box = page.doc.querySelector('.question');
+  box.opacity = '0';
+  box.motions = [{ playState: 'running' }];
+  page.run('checkAsk()');
+  assert.equal(page.run('mends'), 0);
+  box.motions = [{ playState: 'finished' }];
+  page.run('checkAsk()');
+  assert.equal(page.run('mends'), 1);
+  assert.equal(page.inSight, 1);
 });

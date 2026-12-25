@@ -33,7 +33,11 @@ svg.icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-w
 
 /* The closed bubble */
 #closed { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 8px; pointer-events: none; }
-#closed.away, #closed.blank, #window.waiting { visibility: hidden; }
+/* Nothing here is inherited, on purpose: with `visibility` the browser on Linux sometimes left what is inside hidden after
+   the class was gone, and a waiting question with it. The cover takes the clicks while the window can't be seen. */
+#closed.away, #closed.blank { display: none; }
+#window.waiting { opacity: 0; }
+#window.waiting::after { content: ""; position: absolute; inset: 0; z-index: 1000; }
 #closed.moving { z-index: 2; }
 #closed.moving, #closed.moving * { pointer-events: none !important; }
 #logo { width: 60px; height: 60px; position: relative; pointer-events: auto; cursor: pointer; transition: transform var(--fast) var(--ease); touch-action: none; border-radius: 10px; }

@@ -101,6 +101,7 @@ function renderAskBox() {
   box.replaceChildren(...parts);
   if (state.open) return;
   requestAnimationFrame(() => {
+    if (closed.classList.contains('blank')) return; // no size to read; closing() asks again at its end
     const height = box.offsetHeight;
     api.size(height ? 320 : 220, height ? 116 + height + 16 : 116);
   });
@@ -979,7 +980,7 @@ function renderSettingsAsk() { if (state.page === 'settings') settingsAsk?.repla
 
 // What happened last, with times, for the test's log. Only names, never what a question or a chat says.
 const past = [];
-function note(what, more = '') { past.push(`${Math.round(performance.now())} ${what}${more === '' ? '' : ` ${more}`}`); if (past.length > 20) past.shift(); }
+function note(what, more = '') { past.push(`${Math.round(performance.now())} ${what}${more === '' ? '' : ` ${more}`}`); if (past.length > 60) past.shift(); }
 /** Draws one part. A fault in it is written down and takes nothing else away, least of all a waiting question. */
 function safely(where, draw, otherwise) {
   try { return draw(); } catch (error) {
@@ -992,7 +993,40 @@ function safely(where, draw, otherwise) {
 let asks = 0;
 const TURN = 1500; // opening and closing take less, and the question may be out of sight for that long
 let turning = 0, mending = false, askTimer;
-const inSight = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+const moves = (el) => el.getAnimations().some((a) => a.playState === 'running');
+/** The element and everything around it, from the outside in. */
+const around = (el) => { const list = []; for (let n = el; n; n = n.parentElement) list.unshift(n); return list; };
+/** Clear on purpose or by a fault; not one that is only just fading in. */
+const clear = (el) => Number(getComputedStyle(el).opacity) === 0 && !moves(el);
+const inSight = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' && !around(el).some(clear);
+
+/** What has to be seen now that the window is open or closed. */
+const shownParts = () => (state.open ? [win, $('inside')] : [$('logo'), $('pill'), ...($('ask-box').firstChild ? [$('ask-box')] : [])]);
+function hiddenParts() {
+  const names = shownParts().filter((el) => !inSight(el)).map((el) => el.id);
+  if (state.open && !main.firstChild) names.push('nothing in the window');
+  return names;
+}
+/** What unhide() has set on elements. Taken away when the window next opens or closes. */
+let forced = [];
+function unhide(el) {
+  for (const n of around(el)) {
+    const force = (name, value) => { n.style.setProperty(name, value); forced.push([n, name]); note('unhidden', `${n.id || n.className} ${name}`); };
+    if (getComputedStyle(n).visibility !== 'visible') force('visibility', 'visible');
+    if (clear(n)) force('opacity', '1');
+  }
+}
+function unforce() { for (const [el, name] of forced) el.style.removeProperty(name); forced = []; }
+/** How the last opening or closing ended, before anything was repaired. The test counts these. */
+let turned = null, mends = 0;
+function checkTurn(mine, before) {
+  const missing = safely('look at the window', hiddenParts) || [];
+  turned = { round: mine, open: state.open, missing, mended: mends > before };
+  if (!missing.length) return;
+  note('HIDDEN', missing.join(', '));
+  safely('window', () => shownParts().forEach(unhide));
+  if (hiddenParts().length) safely('window again', mend);
+}
 /** The boxes of the waiting question; not the one about deleting a chat. */
 const askBoxes = () => [...document.querySelectorAll('.question')].filter((el) => !el.closest('.veil'));
 
@@ -1013,7 +1047,8 @@ function checkAsk() {
     try {
       safely('window again', mend);
       boxes = askBoxes();
-      if (boxes.length !== 1 || !inSight(boxes[0])) { safely('question alone', askAlone); boxes = askBoxes(); }
+      if (boxes.length !== 1) { safely('question alone', askAlone); boxes = askBoxes(); }
+      safely('question', () => boxes.forEach(unhide));
     } finally { mending = false; }
     seen = boxes.filter(inSight).length;
   }
@@ -1024,6 +1059,7 @@ function checkAsk() {
 
 /** Ends an opening or closing that got stuck, and draws the place where the question belongs. */
 function mend() {
+  mends++;
   halt();
   win.classList.remove('waiting');
   win.hidden = !state.open;
@@ -1036,6 +1072,7 @@ function mend() {
   if (state.open) showPage(state.page || 'chat'); else main.replaceChildren();
   renderAll();
   if (state.open && state.page === 'chat') renderTranscript(true);
+  shownParts().forEach(unhide);
 }
 
 /** The question and nothing else, when the place it belongs to can't be drawn. */
@@ -1101,7 +1138,8 @@ const mini = () => side.querySelector('.mini');
 const corner = () => { const m = box(mini()); return { x: m.x + 18, y: m.y + 17, w: 0, h: 0 }; };
 
 async function setOpen({ open, round: theirs, spot }) {
-  const mine = ++round;
+  const mine = ++round, before = mends;
+  unforce();
   state.open = open;
   turning = performance.now();
   note(open ? 'open' : 'close', mine);
@@ -1115,6 +1153,7 @@ async function setOpen({ open, round: theirs, spot }) {
   } finally {
     if (mine === round) {
       note(open ? 'opened' : 'closed', mine);
+      checkTurn(mine, before);
       turning = 0;
       checkAsk();
       clearTimeout(askTimer);
@@ -1226,6 +1265,8 @@ function morph(back) {
   ];
 }
 
+// Nothing is typed into a window that can't be seen yet.
+addEventListener('keydown', (e) => { if (win.classList.contains('waiting') && e.key !== 'Escape') { e.preventDefault(); e.stopPropagation(); } }, true);
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !state.open) return;
   if (state.listening) { Ear()?.drop?.(); state.heard = ''; }

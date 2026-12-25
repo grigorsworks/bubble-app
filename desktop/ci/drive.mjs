@@ -195,18 +195,18 @@ const ui = {
   },
   shown: () => page.run(`document.body.innerText`),
   /** The question that can be seen. One that is there but out of sight is a fault, see unseen(). */
-  question: () => page.run(`[...document.querySelectorAll('.question')].find((x) => x.checkVisibility({ visibilityProperty: true }))?.innerText || ''`),
+  question: () => page.run(`[...document.querySelectorAll('.question')].find((x) => x.checkVisibility({ visibilityProperty: true, opacityProperty: true }))?.innerText || ''`),
   /** The page waits for an answer, but not exactly one question can be seen. For a moment that is normal, while the window opens. */
-  unseen: () => page.run(`(() => { const all = [...document.querySelectorAll('.question')].filter((x) => !x.closest('.veil')), seen = all.filter((x) => x.checkVisibility({ visibilityProperty: true })).length;
+  unseen: () => page.run(`(() => { const all = [...document.querySelectorAll('.question')].filter((x) => !x.closest('.veil')), seen = all.filter((x) => x.checkVisibility({ visibilityProperty: true, opacityProperty: true })).length;
     return (typeof state === 'object' && !!state.ask || all.length > 0) && (seen !== 1 || all.length !== 1); })()`),
   async answer(label) {
     await sleep(900); // a yes that comes at once doesn't count, on purpose
     // The page takes a press at once: it drops the question it holds before the click returns. `state` is the page's own.
     const hit = await page.run(`(() => { const all = [...document.querySelectorAll('.question button')].filter((x) => x.textContent === ${q(label)});
-      const b = all.find((x) => x.checkVisibility({ visibilityProperty: true })) || all[0]; if (!b) return null;
+      const b = all.find((x) => x.checkVisibility({ visibilityProperty: true, opacityProperty: true })) || all[0]; if (!b) return null;
       const held = () => (typeof state === 'object' ? state.ask : undefined);
       window.ciAsked = held(); window.ciWords = b.closest('.question').innerText;
-      const visible = b.checkVisibility({ visibilityProperty: true });
+      const visible = b.checkVisibility({ visibilityProperty: true, opacityProperty: true });
       b.click();
       return { visible, known: window.ciAsked !== undefined, had: !!window.ciAsked, taken: held() !== window.ciAsked }; })()`);
     if (!hit) throw new Error(`No “${label}” button`);
@@ -214,7 +214,7 @@ const ui = {
     const from = Date.now();
     for (;;) {
       const now = await page.run(`(() => { const ask = typeof state === 'object' ? state.ask : undefined, boxes = [...document.querySelectorAll('.question')];
-        return { same: !!window.ciAsked && ask === window.ciAsked, none: !ask, boxes: boxes.length, drawn: boxes.filter((x) => x.checkVisibility({ visibilityProperty: true }) && x.innerText === window.ciWords).length }; })()`);
+        return { same: !!window.ciAsked && ask === window.ciAsked, none: !ask, boxes: boxes.length, drawn: boxes.filter((x) => x.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && x.innerText === window.ciWords).length }; })()`);
       // Gone: the page holds another question or none, and does not go on drawing this one without holding it.
       const gone = hit.known ? hit.taken && !now.same && !(now.none && now.drawn) : !now.drawn;
       if (gone) return;
@@ -232,6 +232,66 @@ const ui = {
   stopButton: () => page.run(`(() => { const b = document.querySelector('[aria-label="Stop"]:not([hidden])'); b?.click(); return !!b; })()`),
 };
 
+/** Opens and closes 60 times: 20 idle, 20 while Bubble works, 20 with a question waiting. Counted straight after each one
+    ends, before the page repairs anything. Then the same with the old rule put back, to know that this test can see it. */
+async function openings() {
+  const turn = (what, open, newChat) => page.run(`(async () => {
+    if (state.open === ${open}) return { missing: [], skipped: true };
+    const was = round;
+    await window.bubble.${what}();
+    if (${newChat}) setTimeout(() => document.querySelector('#new').click(), 150);
+    for (let i = 0; i < 240 && !(turned && turned.round > was && turned.round === round); i++) await new Promise((r) => setTimeout(r, 25));
+    return turned && turned.round > was ? { ...turned, skipped: false } : { missing: ['it never ended'], skipped: false };
+  })()`);
+  const sixty = async () => {
+    let bad = 0, rounds = 0, mended = 0, skipped = 0;
+    const names = {}, notes = [];
+    for (const kind of ['idle', 'working', 'question']) {
+      let release = () => {};
+      if (kind !== 'idle') {
+        await ui.set('allowAll', false);
+        fake.script = kind === 'working' ? [() => new Promise((r) => { release = () => r({ text: 'Done.' }); })] : [() => ({ calls: [['click', { at: '5,5' }]] })];
+        await ui.say('Something for the opening test.');
+        await until(kind, () => page.run(kind === 'working' ? 'state.busy' : '!!state.ask'), 15000).catch(() => notes.push(`no ${kind} state came`));
+      } else await ui.open();
+      await sleep(1000);
+      for (let i = 0; i < 20; i++) {
+        const small = await turn('close', false, false), big = await turn('open', true, i % 3 === 1);
+        const lost = [...small.missing.map((n) => `${n} when closed`), ...big.missing.map((n) => `${n} when open`)];
+        for (const n of lost) names[n] = (names[n] || 0) + 1;
+        rounds++;
+        if (lost.length) bad++;
+        if (small.mended || big.mended) mended++;
+        if (small.skipped || big.skipped) skipped++;
+      }
+      if (kind === 'question' && !(await page.run('!!state.ask'))) notes.push('the question had gone');
+      fake.script.length = 0;
+      await ui.stop();
+      release();
+      await idle(15000);
+    }
+    const which = Object.entries(names).map(([n, c]) => `${n} ${c}×`).join(', ');
+    return { bad, text: `${bad} of ${rounds}${which ? ` (${which})` : ''}${mended ? `, drawn again ${mended}×` : ''}${skipped ? `, ${skipped} rounds were already so` : ''}${notes.length ? `, ${notes.join(', ')}` : ''}` };
+  };
+  const now = await sixty();
+  console.log(`  INSIDE HIDDEN ${now.text}`);
+  // A sheet of its own: the page's rules don't allow a <style>.
+  await page.run(`(() => { const old = new CSSStyleSheet(); old.replaceSync('#closed.away, #closed.blank, #window.waiting { visibility: hidden; } #closed.away, #closed.blank { display: flex !important; } #window.waiting { opacity: 1 !important; } #window.waiting::after { content: none !important; }');
+    document.adoptedStyleSheets = [old]; })()`);
+  let old = { bad: 0, text: 'not measured' };
+  try { old = await sixty(); } catch (e) { old.text = `not measured: ${e.message.slice(0, 200)}`; } finally {
+    fake.script.length = 0;
+    await ui.stop().catch(() => {});
+    await page.run('document.adoptedStyleSheets = []');
+    await turn('close', false, false);
+    await turn('open', true, false);
+  }
+  console.log(`  WITH THE OLD RULE ${old.text}`);
+  const both = `INSIDE HIDDEN ${now.text}; WITH THE OLD RULE ${old.text}${old.bad ? '' : ', so this run proves nothing about the cause'}`;
+  must(!now.bad, both);
+  return both;
+}
+
 /** No question and no task running, for two looks in a row. */
 async function idle(ms = 20000) {
   let calm = 0;
@@ -246,8 +306,8 @@ async function idle(ms = 20000) {
 async function waitingState() {
   const ai = `pretend AI done ${!!fake?.done}, replies left ${fake?.script.length}`;
   try {
-    const w = await page.run(`(() => ({ question: [...document.querySelectorAll('.question')].find((x) => x.checkVisibility({ visibilityProperty: true }))?.innerText || '',
-      boxes: [...document.querySelectorAll('.question')].map((x) => (x.closest('.veil') ? 'delete box' : x.closest('#ask-box') ? '#ask-box' : x.closest('.settings') ? 'Settings' : x.closest('#scroll') ? 'chat' : 'elsewhere') + (x.checkVisibility({ visibilityProperty: true }) ? ' visible' : ' INVISIBLE') + (() => {
+    const w = await page.run(`(() => ({ question: [...document.querySelectorAll('.question')].find((x) => x.checkVisibility({ visibilityProperty: true, opacityProperty: true }))?.innerText || '',
+      boxes: [...document.querySelectorAll('.question')].map((x) => (x.closest('.veil') ? 'delete box' : x.closest('#ask-box') ? '#ask-box' : x.closest('.settings') ? 'Settings' : x.closest('#scroll') ? 'chat' : 'elsewhere') + (x.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ? ' visible' : ' INVISIBLE') + (() => {
         const r = x.getBoundingClientRect(), own = [];
         for (let n = x; n && n.nodeType === 1; n = n.parentElement) { const o = getComputedStyle(n).opacity; if (n === x || o !== '1') own.push((n === x ? 'itself' : n.id ? '#' + n.id : n.className || n.tagName) + ' ' + o); }
         return ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' at ' + Math.round(r.x) + ',' + Math.round(r.y) + ', opacity ' + own.join(' ');
@@ -909,6 +969,7 @@ async function main() {
     } finally { note = await end(); }
     return `less motion: ${less ? 'on' : 'off'}; ${note}`;
   });
+  await step('Open and close 60 times: nothing stays hidden', openings, 420000);
   end(shop);
   await sleep(2000);
 
