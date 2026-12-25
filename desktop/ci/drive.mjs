@@ -222,12 +222,18 @@ async function waitingState() {
   const ai = `pretend AI done ${!!fake?.done}, replies left ${fake?.script.length}`;
   try {
     const w = await page.run(`(() => ({ question: [...document.querySelectorAll('.question')].find((x) => x.checkVisibility({ visibilityProperty: true }))?.innerText || '',
-      boxes: [...document.querySelectorAll('.question')].map((x) => (x.closest('.veil') ? 'delete box' : x.closest('#ask-box') ? '#ask-box' : x.closest('.settings') ? 'Settings' : x.closest('#scroll') ? 'chat' : 'elsewhere') + (x.checkVisibility({ visibilityProperty: true }) ? ' visible' : ' INVISIBLE')),
+      boxes: [...document.querySelectorAll('.question')].map((x) => (x.closest('.veil') ? 'delete box' : x.closest('#ask-box') ? '#ask-box' : x.closest('.settings') ? 'Settings' : x.closest('#scroll') ? 'chat' : 'elsewhere') + (x.checkVisibility({ visibilityProperty: true }) ? ' visible' : ' INVISIBLE') + (() => {
+        const r = x.getBoundingClientRect(), own = [];
+        for (let n = x; n && n.nodeType === 1; n = n.parentElement) { const o = getComputedStyle(n).opacity; if (n === x || o !== '1') own.push((n === x ? 'itself' : n.id ? '#' + n.id : n.className || n.tagName) + ' ' + o); }
+        return ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' at ' + Math.round(r.x) + ',' + Math.round(r.y) + ', opacity ' + own.join(' ');
+      })()),
+      layers: ['#window', '#inside', '#closed'].map((n) => { const e = document.querySelector(n); if (!e) return n + ' missing'; const c = getComputedStyle(e), r = e.getBoundingClientRect();
+        return n + ' opacity ' + c.opacity + ', ' + c.visibility + ', display ' + c.display + ', ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' at ' + Math.round(r.x) + ',' + Math.round(r.y) + ', motions ' + e.getAnimations().length; }),
       classes: '#window “' + document.querySelector('#window').className + '”, #closed “' + document.querySelector('#closed').className + '”',
       held: typeof state === 'object' ? 'ask ' + !!state.ask + ', open ' + state.open + ', page ' + state.page + ', round ' + (typeof round === 'number' ? round : '?') : 'not known',
       now: Math.round(performance.now()), past: typeof past === 'object' ? past.join(' | ') : 'not known', word: document.querySelector('#word')?.textContent || '', welcome: !!document.querySelector('.welcome'), big: !document.querySelector('#window').hidden, w: innerWidth, h: innerHeight, page: document.visibilityState,
       stop: [...document.querySelectorAll('[aria-label="Stop"]:not([hidden])')].map((b) => b.id === 'pill-stop' ? '#pill-stop' : 'the big window’s') }))()`);
-    return `${ai}, question ${w.question ? `“${w.question.replace(/\s+/g, ' ').slice(0, 150)}”` : 'none'}, the pill says “${w.word}”, welcome page ${w.welcome ? 'shown' : 'not shown'}, Stop button ${w.stop.join(' and ') || 'none'}, big window ${w.big ? 'open' : 'hidden'}, ${w.w}x${w.h}, page ${w.page}, question boxes: ${w.boxes.join(', ') || 'none'}, ${w.classes}, the page holds: ${w.held}, last events (now ${w.now}): ${w.past}`;
+    return `${ai}, question ${w.question ? `“${w.question.replace(/\s+/g, ' ').slice(0, 150)}”` : 'none'}, the pill says “${w.word}”, welcome page ${w.welcome ? 'shown' : 'not shown'}, Stop button ${w.stop.join(' and ') || 'none'}, big window ${w.big ? 'open' : 'hidden'}, ${w.w}x${w.h}, page ${w.page}, question boxes: ${w.boxes.join('; ') || 'none'}, layers: ${w.layers.join('; ')}, ${w.classes}, the page holds: ${w.held}, last events (now ${w.now}): ${w.past}`;
   } catch (e) { return `${ai}, the window did not answer (${e.message})`; }
 }
 
@@ -307,6 +313,8 @@ function step(name, fn, ms = 120000) {
     } catch (e) {
       why = gone() ? `${e.message} (the app had ended: ${app.exitCode ?? app.signalCode})` : e.message;
       if (page && !gone() && why.startsWith('took more than')) why += `. ${await waitingState()}`;
+      // All facts as text, before Stop clears them.
+      if (page && !gone() && !why.includes('question boxes:')) console.log(`  when it failed: ${await waitingState()}`);
       try { ahead = front(); } catch {}
       // Leave no question or task behind for the next step.
       if (fake) fake.script.length = 0;
