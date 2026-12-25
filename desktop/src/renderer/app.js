@@ -528,6 +528,7 @@ function renderTranscript(toBottom = false) {
     if (!state.ask && !state.steps.some((s) => s.state === 'running')) rows.push(h('div', { class: 'thinking' }, 'Thinking…'));
   }
   footer = h('div', { class: 'footer' });
+  if (state.settings.cannot) footer.append(problem(state.settings.cannot, false, true));
   if (state.ask) footer.append(question());
   if (!connected()) footer.append(problem('Connect an AI first, then I can answer.', true));
   else if (state.error) footer.append(problem(state.error, false));
@@ -535,7 +536,7 @@ function renderTranscript(toBottom = false) {
   scroller.scrollTop = toBottom || atBottom ? scroller.scrollHeight : at;
 }
 
-const problem = (text, settings) => h('div', { class: `problem${settings ? ' calm' : ''}` }, h('span', {}, text),
+const problem = (text, settings, calm = settings) => h('div', { class: `problem${calm ? ' calm' : ''}` }, h('span', {}, text),
   settings && h('button', { class: 'key small', onclick: openAI }, 'Open Settings'));
 
 function openAI() { state.settingsPage = 'ai'; showPage('settings'); }
@@ -610,7 +611,7 @@ function welcome() {
       h('p', {}, 'It can’t answer or do anything until one is connected.'),
       h('button', { class: 'key main', onclick: openAI }, 'Connect an AI'));
   }
-  const examples = ['Explain what’s on my screen', 'Open YouTube and find calm piano music', 'Write a friendly reply to the open message', 'Open Settings and show how full my disk is'];
+  const examples = ['Explain what’s on my screen', 'Open YouTube and find calm piano music', 'Write a friendly reply to the open message', ...(state.settings.cannot ? [] : ['Open Settings and show how full my disk is'])];
   return h('div', { class: 'welcome' },
     h('h2', {}, 'What can I do for you?'),
     h('p', {}, 'Type it. Here are a few to try.'),
@@ -621,6 +622,7 @@ function welcome() {
       renderSend();
       input.focus();
     } }, text))),
+    state.settings.cannot && problem(state.settings.cannot, false, true),
     state.error && problem(state.error, false));
 }
 
@@ -692,8 +694,9 @@ function appearancePage() {
 function permissionsPage() {
   const lacks = state.settings.lacks || [];
   const text = state.settings.platform === 'linux' ? [
-    ...(lacks.length ? ['Some packages are missing. Install these, then open Bubble again. Their names can differ a little on your system.', ...lacks] : ['Everything Bubble needs is installed.']),
-    'If a browser shows Bubble only its title, turn on accessibility in your system’s settings and open the browser again.',
+    ...(state.settings.cannot ? [state.settings.cannot] : []),
+    ...(lacks.length ? ['Some packages are missing. Install these, then open Bubble again. Their names can differ a little on your system.', ...lacks] : state.settings.cannot ? [] : ['Everything Bubble needs is installed.']),
+    'If Bubble can’t read the pages in Chrome, close all its windows and start it with: google-chrome --force-renderer-accessibility',
   ] : state.settings.platform === 'win32' ? [
     'You don’t need to turn anything on. Windows lets Bubble read the screen, click and type.',
     'Windows does not let it control apps that run as administrator.',
@@ -1040,7 +1043,9 @@ async function closing(spot, ready, current) {
     Saturn.move($('logo'));
     closed.classList.remove('away', 'blank');
     closed.classList.add('moving');
-    if (!still) await play(calm.matches ? [
+    // Moved by hand, the bubble's place can lie outside the window; then it only fades.
+    const outside = spot.x + spot.w / 2 < 0 || spot.x + spot.w / 2 > spot.width || spot.y < -40 || spot.y > spot.height - 60;
+    if (!still) await play(calm.matches || outside ? [
       [win, { opacity: [1, 0] }, { duration: 150, easing: 'ease-out' }],
       [closed, { opacity: [0, 1] }, { duration: 150, easing: 'ease-out' }],
     ] : morph(true));
@@ -1173,6 +1178,8 @@ Promise.all([api.version(), api.settings.get()]).then(([version, settings]) => {
   state.version = version;
   state.settings = settings;
   state.tab = settings.connection;
+  // Said at the start, not only when something fails.
+  if (settings.platform === 'linux') api.lacks().then((s) => { state.settings = s; if (s.cannot && !state.open) showAnswer(s.cannot); }).catch(() => {});
 });
 
 // Made-up content for the development pictures. Nothing here is saved.

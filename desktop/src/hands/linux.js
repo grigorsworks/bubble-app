@@ -682,6 +682,54 @@ function stop() {
   if (helper) endHelper(helper, 'Stopped.');
 }
 
+// ---------- what this session allows ----------
+
+/** Desktops without the protocol that wtype needs (virtual-keyboard-unstable-v1). */
+const refusesWtype = () => /gnome|ubuntu|unity|pantheon|cinnamon|kde|plasma/i.test(process.env.XDG_CURRENT_DESKTOP || '');
+
+/** ydotool 1.0 or newer with its service running: only somebody who set it up by hand has that. */
+async function ydotoolReady() {
+  if (!onPath('ydotool')) return false;
+  const places = [process.env.YDOTOOL_SOCKET, process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, '.ydotool_socket'), '/tmp/.ydotool_socket'];
+  if (!places.some((p) => p && fs.existsSync(p))) return false;
+  return !/recorder/.test(await run('ydotool', ['help'], { timeout: 3000 }).catch((e) => e.message));
+}
+
+/** The name of a sign-in choice with Xorg that is really on this computer, or ''. Newer Ubuntu has none. */
+function xorgChoice(folders = ['/usr/share/xsessions', '/usr/local/share/xsessions']) {
+  for (const folder of folders) {
+    let files = [];
+    try { files = fs.readdirSync(folder).filter((f) => f.endsWith('.desktop')).sort(); } catch { continue; }
+    for (const file of files) {
+      let text = '';
+      try { text = fs.readFileSync(path.join(folder, file), 'utf8'); } catch { continue; }
+      const value = (key) => (new RegExp(`^${key}\\s*=\\s*(.+)$`, 'm').exec(text) || [])[1]?.trim() || '';
+      const name = value('Name'), needs = value('TryExec');
+      // Others there are other desktops, which nobody asked for.
+      if (!/xorg|x11/i.test(name) || /^true$/i.test(value('Hidden')) || /^true$/i.test(value('NoDisplay'))) continue;
+      if (needs && !(needs.startsWith('/') ? fs.existsSync(needs) : onPath(needs))) continue;
+      return name.slice(0, 60);
+    }
+  }
+  return '';
+}
+
+/** What can't be done in this session at all: the tools to leave out, and what to tell the person at the start. */
+async function limits(folders) {
+  if (!isWayland()) return { off: [], note: '' };
+  const all = await ydotoolReady(), types = all || (!refusesWtype() && onPath('wtype'));
+  if (all) return { off: [], note: '' };
+  const choice = xorgChoice(folders);
+  const gdm = /gnome|ubuntu|unity/i.test(process.env.XDG_CURRENT_DESKTOP || '');
+  const how = !choice ? ''
+    : gdm ? ` To let it: sign out, choose your name, click the gear on the sign-in screen, choose “${choice}”, and sign in.`
+      : ` To let it: sign out, choose “${choice}” on the sign-in screen, and sign in.`;
+  return {
+    off: types ? ['click', 'scroll'] : ['click', 'scroll', 'type_text', 'press_keys'],
+    note: `Bubble can read windows, answer, and open apps and websites here${types ? ', and type' : ''}. ${types ? 'It can’t click or scroll' : 'It can’t click, type or scroll'} ${choice ? 'in this kind of session' : 'on this Linux yet'}.${how}`,
+  };
+}
+
 /** What has to be installed before Bubble can work here, one plain sentence each. Nothing is changed or installed. */
 async function missing() {
   const out = [];
@@ -695,8 +743,8 @@ async function missing() {
     if (!onPath('xdotool')) out.push('To click and type: the package xdotool.');
     if (!onPath('xprop') || !onPath('xwininfo')) out.push('To find windows: the package x11-utils.');
   } else {
-    if (!onPath('ydotool')) out.push('To click: the package ydotool, version 1.0 or newer, with its service ydotoold running.');
-    if (!onPath('wtype') && !onPath('ydotool')) out.push('To type: the package wtype or ydotool.');
+    // GNOME and KDE refuse wtype, and ydotool needs a service with rights of its own, so neither is named there.
+    if (!refusesWtype() && !onPath('wtype')) out.push('To type: the package wtype.');
   }
   if (!onPath('gtk-launch') && !onPath('gio')) out.push('To open apps: the package libgtk-3-bin.');
   if (!onPath('xdg-open')) out.push('To open links: the package xdg-utils.');
@@ -704,4 +752,4 @@ async function missing() {
   return out;
 }
 
-module.exports = { snapshot, press, reveal, clickAt, typeText, keys, scroll, openApp, openUrl, capture, stop, userTouched, missing, handBack };
+module.exports = { snapshot, press, reveal, clickAt, typeText, keys, scroll, openApp, openUrl, capture, stop, userTouched, missing, limits, xorgChoice, handBack };

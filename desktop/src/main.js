@@ -306,8 +306,11 @@ const provider = (p) => { if (!PROVIDERS.includes(p)) throw new Error('Unknown p
 const cliFound = () => !!part('./brain/cli')?.findClaude();
 
 let lacks = []; // what has to be installed first, on Linux
-const findLacks = async () => { try { lacks = (await hands.missing?.()) || []; } catch { lacks = []; } };
-const shownSettings = () => ({ ...settings, platform: process.platform, cliFound: cliFound(), lacks });
+const findLacks = async () => {
+  try { lacks = (await hands.missing?.()) || []; } catch { lacks = []; }
+  try { hands.limited = (await hands.limits?.()) || null; } catch { hands.limited = null; } // The same object the assistant holds.
+};
+const shownSettings = () => ({ ...settings, platform: process.platform, cliFound: cliFound(), lacks, cannot: hands.limited?.note || '' });
 
 const words = (v, most) => { if (typeof v !== 'string' || v.length > most) throw new Error('Not allowed'); return v; };
 const known = (id) => words(id, 100);

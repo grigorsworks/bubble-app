@@ -82,6 +82,9 @@ async function browserPage() {
   const enter = (s, keys) => risk.judge({ name: 'press_keys', arguments: { keys } }, scene(s, null));
   assert.ok(risk.pays(click(snap, null)));
   for (const keys of ['enter', 'space']) assert.ok(risk.pays(enter(snap, keys)), keys);
+  // Words, but no price and no shop: the button may be a picture, so an unseen spot is still asked about as paying.
+  snap = await browser({}, [word('Gallery', 'Gallery', 20, 200), word('Two', 'Two photos', 20, 300), word('photos', 'Two photos', 90, 300)]).snapshot();
+  assert.ok(risk.pays(click(snap, null))); assert.ok(risk.pays(enter(snap, 'enter')));
   snap = await browser({}, [], async () => { throw new Error('no'); }).snapshot();
   assert.ok(risk.pays(click(snap, null))); assert.ok(risk.pays(enter(snap, 'enter')));
 }

@@ -171,7 +171,8 @@ class Assistant extends EventEmitter {
 
   /** The hands' tools and Bubble's own; without pictures allowed, there is no `look`. */
   _tools() {
-    return [...this.hands.tools.filter((t) => !this.own.has(t.name) && (this.settings.allowPictures !== false || t.name !== 'look')),
+    const off = this.hands.limited?.off || []; // what this computer's session doesn't let anybody do
+    return [...this.hands.tools.filter((t) => !this.own.has(t.name) && !off.includes(t.name) && (this.settings.allowPictures !== false || t.name !== 'look')),
       ...[...this.own.values()].map((o) => o.tool)];
   }
 
@@ -238,7 +239,8 @@ class Assistant extends EventEmitter {
     try {
       const settings = this.settings;
       const provider = this._provider();
-      const system = `${INSTRUCTIONS}\nToday is ${new Date().toDateString()}.`;
+      const cannot = this.hands.limited?.note;
+      const system = `${INSTRUCTIONS}\nToday is ${new Date().toDateString()}.${cannot ? `\nOn this computer: ${cannot} When a request needs what doesn't work here, say so at once in these words; don't try another way.` : ''}`;
       const tools = this._tools();
       const useCli = settings.connection === 'cli';
       let answer;

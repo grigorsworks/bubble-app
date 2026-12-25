@@ -125,7 +125,7 @@ function scene(snap, raw) {
     till: risk.isTill(page),
     // A price that couldn't be read is no reason to ask less.
     shop: shop || unseen,
-    unseen: unseen && (shop || !snap.ocr),
+    unseen,
     unsaved: /^\s*[*●•]|[*●•]\s*[-–—]|\bunsaved\b|\bmodified\b/i.test(title),
   };
 }
@@ -639,6 +639,9 @@ const outOfTheWay = (b) => ({ ...b, clickAt: (...a) => makeWay(() => b.clickAt(.
 /** What this computer lacks, in plain words. Only Linux needs anything. */
 const missing = async () => (process.platform === 'linux' ? require('./linux.js').missing() : []);
 
+/** What this session doesn't allow at all, such as clicking on Wayland: { off: tool names, note }. */
+const limits = async () => (process.platform === 'linux' ? require('./linux.js').limits() : { off: [], note: '' });
+
 /** Linux: the app in use gets the keyboard back when Bubble has it. */
 const handBack = () => (process.platform === 'linux' ? require('./linux.js').handBack().catch(() => false) : false);
 
@@ -652,4 +655,4 @@ function platformBackend() {
   return fakeBackend();
 }
 
-module.exports = { ...createHands(platformBackend), createHands, fakeBackend, places, withWords, scene, ACTING, missing, handBack, setMakeWay: (f) => { makeWay = f; } };
+module.exports = { ...createHands(platformBackend), createHands, fakeBackend, places, withWords, scene, ACTING, missing, limits, handBack, setMakeWay: (f) => { makeWay = f; } };

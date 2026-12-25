@@ -779,7 +779,7 @@ function type(text, s) {
   if (!f || f.kind !== 'field') {
     const q = `Type into ${place}? Bubble can’t see which field is active.`;
     if (atTill(s)) return bill(q);
-    return lines || command || s.ocr || isBank(s) || bankNames.found(s.window) || shopWords.found(s.window) ? ask(q, 'typing') : minor(q);
+    return lines || command || s.ocr || s.unseen || isBank(s) || bankNames.found(s.window) || shopWords.found(s.window) ? ask(q, 'typing') : minor(q);
   }
   if (isBank(s) && amountWords.found(f.label)) return never(MONEY);
   if (lines && !isEditor({ ...s, focus: f })) return (atTill(s, f.inDialog, f.inWeb) ? bill : (q) => ask(q, 'sending'))(`Type several lines into ${place}? A new line can send a message.`);
