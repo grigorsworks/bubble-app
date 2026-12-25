@@ -360,6 +360,7 @@ async function main() {
     await follow(() => 'Yes', 90000);
     fs.writeFileSync(path.join(proof, 'screen-typed.txt'), got);
     must(got.includes('typed by bubble 815 äöü'), `the typed text is not on the screen: ${got.slice(0, 300)}`);
+    must(!got.includes('4711'), `the old text is still there: ${got.slice(0, 300)}`);
   });
 
   let withSwitch = !WIN;
