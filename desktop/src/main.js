@@ -7,6 +7,7 @@ const { EventEmitter } = require('events');
 const { fileURLToPath } = require('url');
 const files = require('./brain/files');
 const { Fold } = require('./fold');
+const { shrink } = require('./front');
 
 // Linux: Wayland lets no app place its own window, so Bubble runs through XWayland.
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
@@ -196,7 +197,7 @@ function openWindow() {
   if (!isOpen) {
     isOpen = true;
     fold.opened();
-    if (process.platform !== 'linux') win.setFocusable(true);
+    if (process.platform !== 'linux') { win.setFocusable(true); win.setSkipTaskbar(true); }
     tell('open', true);
     place(openBounds());
   }
@@ -212,9 +213,7 @@ function closeWindow() {
   closing = setTimeout(() => {
     closing = null;
     if (!win) return;
-    win.blur();
-    if (process.platform !== 'linux') win.setFocusable(false);
-    place(closedBounds());
+    shrink(win, { place: () => place(closedBounds()), still: () => !isOpen, visible: !shot });
   }, 170);
 }
 
@@ -222,7 +221,7 @@ function closeWindow() {
 async function stepAside() {
   if (shot || (!isOpen && !closing)) return;
   closeWindow();
-  await new Promise((done) => setTimeout(done, 260));
+  await new Promise((done) => setTimeout(done, 350));
 }
 
 /** Also the small window lies on top. While the mouse is at work, clicks go through it. */
@@ -265,7 +264,11 @@ function createWindow() {
     },
   });
   win.on('blur', () => fold.blurred());
-  win.on('focus', () => fold.focused());
+  win.on('focus', () => {
+    fold.focused();
+    // Linux: a click on the pill, or a window manager that gives every new window the keyboard. The app in use gets it back.
+    if (process.platform === 'linux' && !shot) setTimeout(() => { if (win && !isOpen && win.isFocused()) hands.handBack?.(); }, 300);
+  });
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setMenu(null);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

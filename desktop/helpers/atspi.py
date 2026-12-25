@@ -498,9 +498,9 @@ def reveal(request):
 
 
 def focus(request):
-    """Try to give the last window the focus; say who has it."""
+    """Try to give the last window the focus; say who has it. With "look" it only says."""
     skip = set(request.get("skip") or [])
-    if window is not None and not has(states(window), "ACTIVE"):
+    if window is not None and not request.get("look") and not has(states(window), "ACTIVE"):
         safe(lambda: Atspi.Component.grab_focus(window))
         time.sleep(0.15)
     fresh()

@@ -604,6 +604,9 @@ const outOfTheWay = (b) => ({ ...b, clickAt: (...a) => makeWay(() => b.clickAt(.
 /** What this computer lacks, in plain words. Only Linux needs anything. */
 const missing = async () => (process.platform === 'linux' ? require('./linux.js').missing() : []);
 
+/** Linux: the app in use gets the keyboard back when Bubble has it. */
+const handBack = () => (process.platform === 'linux' ? require('./linux.js').handBack().catch(() => false) : false);
+
 function platformBackend() {
   if (process.platform === 'win32') return outOfTheWay(require('./win.js'));
   if (process.platform === 'linux') {
@@ -614,4 +617,4 @@ function platformBackend() {
   return fakeBackend();
 }
 
-module.exports = { ...createHands(platformBackend), createHands, fakeBackend, places, withWords, scene, ACTING, missing, setMakeWay: (f) => { makeWay = f; } };
+module.exports = { ...createHands(platformBackend), createHands, fakeBackend, places, withWords, scene, ACTING, missing, handBack, setMakeWay: (f) => { makeWay = f; } };

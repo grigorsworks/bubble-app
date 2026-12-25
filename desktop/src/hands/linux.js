@@ -111,7 +111,7 @@ async function windowInfo(id) {
   const title = (await quiet('xdotool', ['getwindowname', id])) || '';
   const props = await quiet('xprop', ['-id', id, 'WM_CLASS', '_NET_WM_WINDOW_TYPE', '_NET_WM_STATE']);
   const wmClass = /^WM_CLASS\([^)]*\) = "[^"]*", "([^"]*)"/m.exec(props || '');
-  return { id, pid, title, className: wmClass ? wmClass[1] : '', usable: props === null || !/_TYPE_DOCK|_TYPE_DESKTOP|STATE_HIDDEN/.test(props) };
+  return { id, pid, title, className: wmClass ? wmClass[1] : '', above: /_STATE_ABOVE/.test(props || ''), usable: props === null || !/_TYPE_DOCK|_TYPE_DESKTOP|STATE_HIDDEN/.test(props) };
 }
 
 // Where a window is, in real screen pixels, from the window system itself.
@@ -135,14 +135,29 @@ async function findTarget() {
     const info = await windowInfo(active);
     if (info.pid !== process.pid && info.usable) return (target = info);
   }
-  // Bubble has the focus: keep the last window, or take the topmost other one.
-  if (target && await quiet('xdotool', ['getwindowname', target.id]) !== null) return target;
+  // Bubble has the focus: the topmost other window is the one the person was in. One that always floats above the
+  // others, such as a small video, says nothing about that.
   const list = await quiet('xprop', ['-root', '_NET_CLIENT_LIST_STACKING']);
+  let floating = null;
   for (const id of ((list || '').match(/0x[0-9a-f]+/gi) || []).reverse()) {
     const info = await windowInfo(String(parseInt(id, 16)));
-    if (info.pid !== process.pid && info.usable) return (target = info);
+    if (info.pid === process.pid || !info.usable) continue;
+    if (!info.above) return (target = info);
+    floating = floating || info;
   }
-  return (target = null);
+  if (target && await quiet('xdotool', ['getwindowname', target.id]) !== null) return target;
+  return (target = floating);
+}
+
+/** Gives the keyboard back to the person's app, only when Bubble has it. */
+async function handBack() {
+  if (isWayland() || !onPath('xdotool')) return false;
+  const active = await quiet('xdotool', ['getactivewindow']);
+  if (!active || (await windowInfo(active)).pid !== process.pid) return false;
+  const win = await findTarget();
+  if (!win || win.pid === process.pid) return false;
+  await quiet('xdotool', ['windowactivate', win.id], { timeout: 2000 });
+  return true;
 }
 
 // ---------- input ----------
@@ -578,24 +593,23 @@ async function openApp(name) {
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+/** Only looks: no window is brought to the front for it. */
 async function capture() {
   const since = stops;
   const win = await findTarget();
-  if (win && await quiet('xdotool', ['getactivewindow']) !== win.id) {
-    await quiet('xdotool', ['windowactivate', '--sync', win.id], { timeout: 2000 });
-    await sleep(150);
-  }
   if (!lastSnapshot) await snapshot().catch(() => {});
   const frame = lastSnapshot && lastSnapshot.frame;
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'bubble-'));
   const file = path.join(dir, 'window.png');
-  let own = false;
-  if (isWayland()) own = (await ask('focus', { skip: [process.pid] }).catch(() => ({}))).selfActive === true;
-  const front = (args) => (own ? null : args); // these take whatever window is in front, which must not be Bubble
+  // Some take whatever window is in front, so it has to be the right one.
+  const inFront = isWayland() ? (await ask('focus', { skip: [process.pid], look: true }).then((r) => r.active === true && !r.selfActive, () => false))
+    : !!win && await quiet('xdotool', ['getactivewindow']) === win.id;
+  const front = (args) => (inFront ? args : null);
+  const place = win && await windowPlace(win.id);
   const tools = [
     // Exactly the window. Without its id, import would wait for the user to drag a box.
     ['import', win ? ['-window', win.id, file] : null],
-    ['scrot', win ? ['-u', file] : null],
+    ['scrot', front(['-u', file]) || (place && place.x >= 0 && place.y >= 0 ? ['-a', `${place.x},${place.y},${place.w},${place.h}`, file] : null)],
     ['gnome-screenshot', front(['-w', '-f', file])],
     // grim needs the place of the window; without it, it is skipped.
     ['grim', frame && !(frame.x === 0 && frame.y === 0) ? ['-g', `${frame.x},${frame.y} ${frame.w}x${frame.h}`, file] : null],
@@ -612,7 +626,7 @@ async function capture() {
     }
     throw new Error(isWayland()
       ? 'Bubble cannot take a picture of the window. Install the package gnome-screenshot (GNOME), spectacle (KDE) or grim.'
-      : 'Bubble cannot take a picture of the window. Install the package gnome-screenshot or scrot.');
+      : 'Bubble cannot take a picture of the window. Install the package imagemagick or scrot.');
   } finally {
     await fs.promises.rm(dir, { recursive: true, force: true });
   }
@@ -647,8 +661,8 @@ async function missing() {
   }
   if (!onPath('gtk-launch') && !onPath('gio')) out.push('To open apps: the package libgtk-3-bin.');
   if (!onPath('xdg-open')) out.push('To open links: the package xdg-utils.');
-  if (!['import', 'scrot', 'gnome-screenshot', 'grim', 'spectacle'].some(onPath)) out.push('To look at pictures of a window: the package gnome-screenshot.');
+  if (!(isWayland() ? ['gnome-screenshot', 'grim', 'spectacle'] : ['import', 'scrot', 'gnome-screenshot', 'spectacle']).some(onPath)) out.push(`To look at pictures of a window: the package ${isWayland() ? 'gnome-screenshot' : 'imagemagick'}.`);
   return out;
 }
 
-module.exports = { snapshot, press, reveal, clickAt, typeText, keys, scroll, openApp, openUrl, capture, stop, userTouched, missing };
+module.exports = { snapshot, press, reveal, clickAt, typeText, keys, scroll, openApp, openUrl, capture, stop, userTouched, missing, handBack };
