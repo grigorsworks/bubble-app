@@ -276,6 +276,10 @@ def describe(acc, role, state_set, box, offscreen):
         "focused": has(state_set, "FOCUSED"),
         "secret": secret,
     }
+    # Its own address in the app, which stays as long as the thing does. Without one, nothing is compared.
+    own = safe(lambda: acc.path)
+    if isinstance(own, str) and own:
+        item["id"] = own
     if editable:
         item["editable"] = True
     if offscreen:

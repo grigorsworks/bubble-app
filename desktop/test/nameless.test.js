@@ -379,7 +379,7 @@ test('a look that fails once and then works is judged by its words', async () =>
 test('found unread only at the press: nothing is pressed, and the next call asks', async () => {
   const t = shop({}, {}, fails('no picture'));
   await t.h.screenText(); t.h.judge(press);
-  assert.match((await t.h.run(press)).text, /^Not done.*ask again/); assert.deepStrictEqual(acts(t.log), []);
+  assert.match((await t.h.run(press)).text, /^Not done.*Call it again and Bubble will ask/); assert.deepStrictEqual(acts(t.log), []);
   assert.strictEqual((await go(t, { ...press, id: 'd' })).v.pays, true);
   // After Tab the same keys again would move on, so it says to press that key alone.
   const u = shop({}, {}, fails('no picture'));
@@ -488,6 +488,90 @@ test('one yes, one press that may cost money: places', async () => {
   assert.ok((await (await go(w, call('click', { at: '160,220 160,220' }))).run()).isError); assert.strictEqual(acts(w.log).length, 1);
   const d = two({ 2: 'Buy now' });
   assert.match((await (await go(d, call('click', { element: 2, kind: 'double' }))).run()).text, /press.*twice/); assert.deepStrictEqual(acts(d.log), []);
+});
+/** Asks, lets something happen while the question is up, then takes the yes. The assistant judges once more after it. */
+async function meanwhile(t, c, change) {
+  const { v, run } = await go(t, c);
+  await new Promise((done) => setTimeout(done, 2));
+  change(t.s, t);
+  t.h.judge(c);
+  return { v, out: await run() };
+}
+const twice = { 'by place': call('click', { at: '160,220' }), 'by number': call('click', { element: 2 }), 'by key': call('press_keys', { keys: 'enter' }), 'by typing': call('type_text', { text: 'a\n' }) };
+/** Ten other things that keep their identity, so that it can be relied on. */
+const ids = (t, on = true) => { t.s.elements[1].id = 'a1'; for (let i = 0; i < 10; i++) t.s.elements.push(el(10 + i, `Photo ${i}`, { x: 600, y: 500 + i * 40, h: 20, id: on ? `p${i}` : `p${i}-0` })); };
+test('a yes counts for what was there when the question was asked: another button there is refused', async () => {
+  const cases = {
+    'another one that couldn’t be read either': [{ how: () => { throw new Error('no picture'); } }, (s) => { s.elements[1].id = 'a2'; }],
+    'its words went from Buy phone to Buy car': [{ how: 'Buy phone' }, (s) => { s.drawn = 'Buy car'; }],
+    'its price went up': [{ how: 'Buy for 5 €' }, (s) => { s.drawn = 'Buy for 500 €'; }],
+    'its name in the page': [{ how: '', about: { code: 'p | buy-phone' } }, (s) => { s.about = { code: 'p | buy-car', whole: true }; }],
+    'its link': [{ how: '', about: { link: 'https://shop.example/checkout?item=1' } }, (s) => { s.about = { link: 'https://shop.example/checkout?item=2', whole: true }; }],
+    'a named one of another product': [{ how: '', name: 'Buy now', beside: 'Lamp 24.99 EUR' }, (s) => { s.elements[0].label = 'Phone 499 EUR'; }],
+    'the same product for another price': [{ how: '', name: 'Buy now', beside: 'Lamp € 24.99' }, (s) => { s.elements[0].label = 'Lamp € 249.99'; }],
+  };
+  for (const [what, [{ how, about = {}, name = '', beside }, change]] of Object.entries(cases)) for (const [way, c] of Object.entries(twice)) {
+    const make = () => { const t = shop({}, about, how); ids(t); Object.assign(t.s.elements[1], { label: name, focused: way.includes('key') || way.includes('typing') }); if (beside) Object.assign(t.s.elements[0], { label: beside, y: 210, x: 300 }); return t; };
+    const t = make(), { v, out } = await meanwhile(t, c, change);
+    assert.strictEqual(v.pays, true, `${what}, ${way}: ${v.why}`);
+    assert.ok(out.isError, `${what}, ${way}: pressed`); assert.deepStrictEqual(acts(t.log), [], `${what}, ${way}`);
+    // Nothing changed: the same yes counts.
+    const same = make(), fine = await meanwhile(same, c, () => {});
+    assert.ok(!fine.out.isError, `${what}, ${way}: ${fine.out.text}`); assert.strictEqual(acts(same.log).length, 1);
+    // Asked anew, it is pressed.
+    const next = await go(t, { ...c, id: 'd' });
+    assert.ok(!(await next.run()).isError, `${what}, ${way}: again`); assert.strictEqual(acts(t.log).length, 1);
+  }
+});
+test('what changes all the time costs no yes', async () => {
+  const beside = (label) => (s) => { s.elements[0].label = label; };
+  const cases = {
+    'a countdown beside it': ['Offer ends in 00:12', beside('Offer ends in 00:07')], 'people looking': ['3 people are looking at this', beside('17 people are looking at this')],
+    'something new beside it': ['Lamp 24.99 EUR', (s) => { s.elements.push(el(30, 'In stock', { role: 'Text', x: 500, y: 210 })); }],
+    'it moved a little': ['Lamp 24.99 EUR', (s) => { for (const e of s.elements) e.y += 6; }],
+    'it couldn’t be looked at any more': ['Lamp', (s) => { s.drawn = () => { throw new Error('no picture'); }; s.about = () => { throw new Error('took too long'); }; }],
+    'one letter was read wrong': ['Lamp', (s) => { s.drawn = 'Buy phome'; }], 'it glows': ['Lamp', (s) => { s.about = { code: 'p | buy-phone | is-pulsing', whole: true }; }],
+  };
+  for (const [what, [label, change]] of Object.entries(cases)) for (const name of ['', 'Buy now']) for (const [way, c] of Object.entries(twice)) {
+    const t = shop({}, { code: 'p | buy-phone' }, 'Buy phone'); ids(t);
+    Object.assign(t.s.elements[0], { label, y: 210, x: 300 }); Object.assign(t.s.elements[1], { label: name, focused: way.includes('key') || way.includes('typing') });
+    const { v, out } = await meanwhile(t, c, change);
+    assert.strictEqual(v.pays, true, `${what}, ${way}`); assert.ok(!out.isError, `${what}, “${name}”, ${way}: ${out.text}`); assert.strictEqual(acts(t.log).length, 1, `${what}, ${way}`);
+  }
+});
+test('an identity that changes at every reading loses no yes', async () => {
+  const t = shop({}, {}, () => { throw new Error('no picture'); }); ids(t);
+  let n = 0; const read = t.b.snapshot; t.b.snapshot = async () => { const s = await read(); n++; for (const e of s.elements) if (e.id) e.id += `-${n}`; return s; };
+  assert.ok(!(await (await go(t, press)).run()).isError); assert.strictEqual(acts(t.log).length, 1);
+  // Only this one was drawn anew, at the same place with the same name and everything beside it: still the same.
+  const u = shop({}, {}, ''); ids(u); u.s.elements[1].label = 'Buy now';
+  assert.ok(!(await meanwhile(u, press, (s) => { s.elements[1].id = 'a2'; })).out.isError); assert.strictEqual(acts(u.log).length, 1);
+});
+test('the log says why a yes was lost, how often in a row, and no word of the page', async () => {
+  const log = [], t = shop({}, {}, 'Buy phone'), h = createHands(() => t.b, { log: (l) => log.push(l) }), hands = { ...t, h };
+  for (const [i, words] of ['Buy car', 'Buy lamp'].entries()) await meanwhile(hands, { ...press, id: `l${i}` }, (s) => { s.drawn = words; });
+  const yes = log.filter((l) => l.part === 'yes');
+  assert.strictEqual(yes.length, 2); assert.match(yes[0].how, /another text on it/); assert.doesNotMatch(yes[0].when, /in a row/); assert.match(yes[1].when, /lost 2 times in a row/);
+  assert.ok(log.some((l) => l.part === 'identity')); assert.doesNotMatch(JSON.stringify(log), /phone|car|lamp/i);
+});
+test('Linux: Bubble’s big window moves away before the question, once, and only when it lies there', async () => {
+  const mine = Object.assign(new Error('my own'), { covered: true, own: true });
+  for (const [what, small] of [['only the big one', false], ['the small one lies there too', true]]) {
+    let open = true, moved = 0;
+    const t = shop({}, {}, () => { if (open || small) throw mine; return 'Buy now'; });
+    t.h = createHands(() => t.b, { aside: async () => { moved++; open = false; } });
+    const { v, run } = await go(t, press);
+    assert.deepStrictEqual([v.pays, moved], [true, 1].map((x, i) => (i ? x : !small)), what); assert.deepStrictEqual(acts(t.log), []);
+    if (small) assert.ok((await run()).isError); else assert.ok(!(await run()).isError);
+    assert.strictEqual(acts(t.log).length, small ? 0 : 1, what);
+  }
+  let moved = 0; const t = shop({}, {}, 'Hills'); t.h = createHands(() => t.b, { aside: async () => { moved++; } });
+  await go(t, press); assert.strictEqual(moved, 0);
+  // Found out only at the press, with nobody asked: it doesn't speak of a yes.
+  const u = shop({}, {}, 'Hills'), late = await go(u, press);
+  u.s.drawn = 'Buy now'; await new Promise((done) => setTimeout(done, 2050));
+  const out = await late.run();
+  assert.ok(out.isError); assert.match(out.text, /needs the user’s OK, because it may cost money\. Call it again/); assert.doesNotMatch(out.text, /agreed/);
 });
 test('one yes, one press that may cost money: keys and typing', async () => {
   // Enter on one button, Tab, Enter on another.

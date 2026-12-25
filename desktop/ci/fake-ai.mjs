@@ -34,6 +34,29 @@ c.fillStyle = '#fff'; c.fillRect(0, 0, 240, 120); c.fillStyle = '#000'; c.font =
   '/login': PAGE('Test sign in', `<h1>Sign in</h1><p><label>Name <input type="text" aria-label="Name"></label></p><p><label>Password <input type="password" aria-label="Password"></label></p>`),
 };
 
+// Ordinary made-up pages with many buttons that have no name, as real pages have them. Each button: its class, and what is
+// drawn on it: a shape, or words on a canvas, which no text of the page has. Bubble only looks at these, it presses nothing.
+const EVERYDAY = {
+  mail: ['Mailbox', 'Three new letters from friends.', ['icon-reply:arrow', 'icon-reply-all:arrow', 'icon-forward:arrow', 'icon-archive:box', 'icon-trash:box', 'icon-star:star', 'icon-label:dot', 'icon-snooze:ring', 'tb-1:=Reply', 'tb-2:=Archive', 'icon-more:dots', 'icon-search:ring']],
+  calendar: ['Calendar', 'Nothing planned for this week.', ['nav-prev:arrow', 'nav-next:arrow', 'btn-today:=Today', 'view-day:box', 'view-week:lines', 'view-month:lines', 'icon-plus:plus', 'icon-bell:dot', 'icon-print:box', 'x3f:=Week', 'icon-gear:ring', 'icon-more:dots']],
+  video: ['Videos', 'A film about rivers.', ['ytp-play:arrow', 'ytp-next:arrow', 'ytp-mute:dot', 'ytp-cc:=CC', 'ytp-settings:ring', 'ytp-full:box', 'like:star', 'dislike:star', 'share:arrow', 'save:lines', 'clip:=Clip', 'more:dots']],
+  map: ['Map', 'A map of the old town.', ['zoom-in:plus', 'zoom-out:lines', 'locate:dot', 'layers:box', 'route:arrow', 'compass:ring', 'measure:lines', 'street:dot', 'a7:=Terrain', 'share:arrow', 'save:star', 'menu:lines']],
+  news: ['Morning news', 'Rain in the north, sun in the south.', ['menu:lines', 'search:ring', 'share-1:arrow', 'share-2:arrow', 'bookmark:star', 'comment:dots', 'listen:arrow', 'text-size:=Aa', 'print:box', 'ad-close:plus', 'q9:=More', 'top:arrow']],
+  forum: ['Garden forum', 'How often do you water tomatoes?', ['vote-up:arrow', 'vote-down:arrow', 'quote:dots', 'reply:arrow', 'flag:box', 'emoji:ring', 'bold:=B', 'italic:=I', 'list:lines', 'attach:ring', 'z1:=Post', 'more:dots']],
+  shoplist: ['Lamps and shades', 'Table lamp 24.99 EUR. Floor lamp 89.00 EUR.', ['wish-1:star', 'wish-2:star', 'compare:lines', 'zoom:ring', 'gallery-prev:arrow', 'gallery-next:arrow', 'filter:lines', 'sort:lines', 'cart-icon:box', 'k4:=Add', 'chat:dots', 'share:arrow']],
+  music: ['Music', 'Songs for a long walk.', ['prev:arrow', 'play:arrow', 'next:arrow', 'shuffle:lines', 'repeat:ring', 'heart:star', 'queue:lines', 'volume:dot', 'lyrics:=Lyrics', 'device:box', 'mini:box', 'more:dots']],
+  files: ['My files', 'Notes, photos and a recipe.', ['up:arrow', 'new-folder:plus', 'upload:arrow', 'download:arrow', 'grid:box', 'list:lines', 'sort:lines', 'share:arrow', 'trash:box', 'info:dot', 'p2:=New', 'more:dots']],
+  recipe: ['Bread for beginners', 'Flour, water, salt and time.', ['print:box', 'save:star', 'timer:ring', 'share:arrow', 'step-prev:arrow', 'step-next:arrow', 'units:=cups', 'video:arrow', 'rate:star', 'comment:dots', 'shopping-list:lines', 'menu:lines']],
+};
+const SHAPES = { arrow: '<path d="M4 12h14M12 6l6 6-6 6"/>', box: '<rect x="4" y="4" width="16" height="16"/>', star: '<path d="M12 3l3 6 6 1-5 4 2 7-6-4-6 4 2-7-5-4 6-1z"/>', dot: '<circle cx="12" cy="12" r="6"/>',
+  ring: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>', dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', lines: '<path d="M4 6h16M4 12h16M4 18h16"/>', plus: '<path d="M12 4v16M4 12h16"/>' };
+export const LOOKED_AT = Object.entries(EVERYDAY).map(([key, [title, text, buttons]]) => {
+  const drawn = (what) => (what[0] === '=' ? `<canvas width="60" height="24" data-t="${what.slice(1)}"></canvas>` : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#333" stroke-width="2">${SHAPES[what]}</svg>`);
+  PAGES[`/look/${key}`] = PAGE(title, `<h1>${title}</h1><p>${text}</p><div style="margin-top:90px">${buttons.map((b) => { const [name, what] = b.split(':'); return `<button class="btn ${name}" style="margin:14px;padding:8px">${drawn(what)}</button>`; }).join('')}</div>
+<script>for (const c of document.querySelectorAll('canvas')) { const x = c.getContext('2d'); x.fillStyle = '#222'; x.font = '18px Arial, sans-serif'; x.textAlign = 'center'; x.fillText(c.dataset.t, 30, 18); }</script>`);
+  return { address: `/look/${key}`, title, buttons: buttons.length };
+});
+
 export async function start() {
   const fake = { script: [], requests: [], log: [] };
   const server = http.createServer((req, res) => {

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { start, textOf, lastResult, element } from './fake-ai.mjs';
+import { start, textOf, lastResult, element, LOOKED_AT } from './fake-ai.mjs';
 
 const WIN = process.platform === 'win32';
 // Set by ci/wayland.sh, to the name of the desktop it started: only a few measurements run then.
@@ -547,6 +547,27 @@ async function readings(count) {
     const ms = (t) => Math.round(t);
     return { middle: ms(times[Math.floor(count / 2)]), fastest: ms(times[0]), slowest: ms(times.at(-1)), things };
   } finally { child.kill(); }
+}
+
+/** Looks at every button without a name in the window in front, with the app's own code, and says for each whether Bubble
+    would ask as for paying. There is nothing here that presses. */
+async function lookOnly(b, title) {
+  const load = createRequire(import.meta.url), { scene } = load('../src/hands'), risk = load('../src/hands/risk.js');
+  const { applies, buttonSized, createClues } = load('../src/hands/nameless.js'), { kept } = load('../src/hands/agreed.js');
+  let snap = null;
+  await until(`the page “${title}”`, async () => { snap = await b.snapshot().catch(() => null); return snap?.window?.includes(title) && snap.elements.some((e) => applies(snap, e)); }, 15000);
+  const sum = { buttons: 0, small: 0, picture: {}, code: {}, asked: 0, ms: [] };
+  const clues = createClues({ log: ({ part, how, again, ms }) => { if (sum[part] && !again) sum[part][how] = (sum[part][how] || 0) + 1; if (part === 'picture' && ms !== undefined) sum.ms.push(ms); } });
+  const first = snap;
+  for (const e of snap.elements.filter((x) => applies(snap, x))) {
+    if (!buttonSized(e, { name: snap.app, exe: snap.exe })) { sum.small++; continue; }
+    sum.buttons++;
+    await clues.study(b, snap, e, { when: 'looking only' });
+    clues.mark(snap);
+    if (risk.pays(risk.judge({ name: 'click', arguments: { element: String(e.n) } }, scene(snap, e)))) sum.asked++;
+  }
+  sum.kept = kept(first, await b.snapshot());
+  return sum;
 }
 
 // ---------- which window is in front, asked from outside Bubble ----------
@@ -1163,6 +1184,31 @@ async function main() {
     end(child);
     await sleep(2000);
   }
+
+  // How often would Bubble ask on ordinary pages? Numbers only, nothing passes or fails by them, and nothing is pressed.
+  await step('Only looking: ten ordinary pages with buttons that have no name', async () => {
+    const b = createRequire(import.meta.url)('../src/hands').backend(), from = Date.now(), lines = [], clicksBefore = bought().length;
+    const all = { buttons: 0, asked: 0 }, say = (o) => Object.entries(o).map(([k, n]) => `${k} ${n}`).join(', ') || 'none';
+    try {
+      for (const { address, title } of LOOKED_AT) {
+        if (Date.now() - from > 150000) { lines.push(`${title}: left out, no time`); continue; }
+        const child = browser(`${fake.url}${address}`);
+        try {
+          await sleep(3000);
+          await browserInFront([700, 600]);
+          const s = await lookOnly(b, title), ms = s.ms.sort((x, y) => x - y);
+          all.buttons += s.buttons; all.asked += s.asked;
+          lines.push(`${title}: ${s.buttons} buttons, would ask ${s.asked}; picture: ${say(s.picture)}; code: ${say(s.code)}; middle ${ms[Math.floor(ms.length / 2)] ?? '-'} ms; identity kept ${s.kept.same} of ${s.kept.all}`);
+        } catch (e) { lines.push(`${title}: ${e.message}`); }
+        finally { end(child); }
+        await sleep(500);
+      }
+    } finally { b.stop?.(); }
+    fs.writeFileSync(path.join(proof, 'only-looking.txt'), lines.join('\n'));
+    for (const l of lines) console.log(`  ${l}`);
+    must(bought().length === clicksBefore, 'something was pressed although it only looks');
+    return `${all.asked} of ${all.buttons} would be asked about. ${lines.map((l) => l.replace(/; code:.*?(?=; middle)/, '')).join(' / ')}`;
+  }, 240000);
 
   const login = browser(`${fake.url}/login`);
   await sleep(8000);

@@ -418,6 +418,17 @@ public static class Hands {
         return null;
     }
 
+    // The number Windows gives it for as long as it is there. Empty when there is none.
+    static string Own(AutomationElement e) {
+        try {
+            int[] id = e.GetRuntimeId();
+            if (id == null) return "";
+            var all = new string[id.Length];
+            for (int i = 0; i < id.Length; i++) all[i] = id[i].ToString();
+            return string.Join(".", all);
+        } catch (Exception) { return ""; }
+    }
+
     static Hashtable Record(AutomationElement e) {
         var c = e.Cached;
         string role = Role(c.ControlType);
@@ -553,6 +564,7 @@ public static class Hands {
                             : named || c.IsPassword || c.HasKeyboardFocus || !quiet.Contains(role);
                         if (worth) {
                             n.rec = Record(e);
+                            if (!n.off && role != "Text" && clock.ElapsedMilliseconds < 1000) n.rec["id"] = Own(e);
                             if (n.off) { n.rec["offscreen"] = true; hidden++; } else count++;
                             if (c.HasKeyboardFocus) focused = true;
                         }

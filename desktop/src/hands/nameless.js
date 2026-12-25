@@ -66,13 +66,14 @@ function createClues({ now = Date.now, limit = LIMIT, log = null } = {}) {
   function entry(key) {
     let c = known.get(key);
     if (!c) {
-      c = { code: '', link: '', drawn: '', how: { code: '', drawn: '' }, asked: -Infinity, looked: -Infinity, tried: -Infinity, missed: 0, turn: 0, place: '', at: now() };
+      c = { code: '', link: '', drawn: '', how: { code: '', drawn: '' }, asked: -Infinity, looked: -Infinity, tried: -Infinity, missed: 0, turn: 0, place: '', mine: false, newest: { code: '', link: '', drawn: '' }, at: now() };
       known.set(key, c);
       if (known.size > 60) known.delete(known.keys().next().value);
     }
     return c;
   }
   function learn(c, snap, part, text) {
+    c.newest[part] = String(text || '').slice(0, 2000); // by itself, to tell whether it is still the same thing
     c[part] = joined(c[part], String(text || '').slice(0, part === 'code' ? 1000 : part === 'link' ? 2000 : 400), part === 'code' ? ' | ' : '\n', paysIn(part, snap));
     c.at = now();
   }
@@ -86,7 +87,7 @@ function createClues({ now = Date.now, limit = LIMIT, log = null } = {}) {
     if (known.size && snap) {
       for (const e of snap.elements) {
         const c = applies(snap, e) && known.get(keyOf(snap, e));
-        if (c) Object.assign(e, { code: c.code, link: c.link, drawn: c.drawn, unread: unread(snap, e) });
+        if (c) Object.assign(e, { code: c.code, link: c.link, drawn: c.drawn, newest: { ...c.newest }, unread: unread(snap, e) });
       }
     }
     return snap;
@@ -95,8 +96,9 @@ function createClues({ now = Date.now, limit = LIMIT, log = null } = {}) {
   /** Looks closer at one element of the newest reading. True when it took time, so the screen has to be read again.
       It counts as not read from the start, and only a real answer changes that: words, or nothing there. Each part gets two tries.
       `done`: the keys looked at for this very press. Each is looked at once, however slow the screen is to read.
-      `early`: before the question. Bubble's big window may still lie there then; it is out of the way at the press. */
-  async function study(b, snap, e, { same = null, done = new Set(), when = '', early = false } = {}) {
+      `early`: before the question. Bubble's big window may still lie there then; it is out of the way at the press.
+      `since`: when the user was asked whether it may cost money. Then it is looked at again, to see whether it is still the same. */
+  async function study(b, snap, e, { same = null, done = new Set(), when = '', early = false, since = 0 } = {}) {
     if (!applies(snap, e)) return false;
     const key = keyOf(snap, e), c = entry(key);
     if (done.has(key)) return false;
@@ -104,21 +106,25 @@ function createClues({ now = Date.now, limit = LIMIT, log = null } = {}) {
     if (same) known.set(keyOf(same.snap, same.e), c); // the same thing in an older reading
     const pays = () => ['code', 'link', 'drawn'].some((part) => c[part] && paysIn(part, snap)(c[part]));
     // It is asked about anyway, so there is nothing more to find out.
-    if (pays()) return false;
+    const paid = pays();
+    if (paid && !since) return false;
     // Tried a moment ago with all the time there is.
     if (c.missed && now() - c.tried <= FRESH) return false;
     // Nothing known points to paying. What isn't fresh is gone now, whatever the new look brings: it may be about another button.
-    if (now() - c.asked > FRESH) c.code = c.link = '';
-    if (now() - c.looked > FRESH || c.place !== key) c.drawn = '';
+    const recent = (at) => now() - at <= FRESH && (!since || at > since);
+    if (!paid && !recent(c.asked)) c.code = c.link = '';
+    if (!paid && (!recent(c.looked) || c.place !== key)) c.drawn = '';
     let took = false, gone = false;
     const turn = ++c.turn;
     const place = { x: e.x, y: e.y, w: e.w, h: e.h }, sized = buttonSized(e, appOf(snap));
     const tell = (part, how, more) => { try { log?.({ part, how, when, ...more }); } catch { /* the look goes on */ } };
     const skip = !b.drawnOn ? 'no tool' : !sized ? 'size' : secretNear(snap, e) ? 'secret' : '';
     // A look at one place says nothing about another, also when the same thing has moved there.
-    const seen = c.place === key && now() - c.looked <= FRESH, asked = !b.about || now() - c.asked <= FRESH;
+    const seen = c.place === key && recent(c.looked), asked = !b.about || recent(c.asked);
+    if (!asked) c.newest.code = c.newest.link = '';
+    if (!seen) c.newest.drawn = '';
     // Set when Bubble's own window lies there before the question: nothing is known then, and the look right before the press decides.
-    let later = false;
+    let later = c.mine = false;
     // What couldn't be read lately gets one more try, not two: it is asked about anyway.
     const before = unread(snap, e) ? c.missed : 0, tries = before ? 1 : 2;
     if (sized && (!asked || (!skip && !seen))) miss(c);
@@ -161,7 +167,7 @@ function createClues({ now = Date.now, limit = LIMIT, log = null } = {}) {
       c.how.drawn = how;
       tell('picture', how, { ms: now() - from, own, ...more, ...info });
       if (!NOT_READ.includes(how)) { if (how !== 'gone') { c.looked = now(); c.place = key; } break; }
-      later = early && own;
+      later = c.mine = early && own;
       if (how === 'covered' && !i && !later) await sleep(150);
     }
     gone ||= c.how.drawn === 'gone';
@@ -195,10 +201,13 @@ function createClues({ now = Date.now, limit = LIMIT, log = null } = {}) {
     if (!c.missed && (now() - c.looked > FRESH || c.place !== keyOf(snap, e))) miss(c);
   }
 
+  /** Bubble's own window lay over it at the look before the question. */
+  const mine = (snap, e) => !!known.get(keyOf(snap, e))?.mine;
+
   /** What the last look at it brought: {code, drawn}, see NOT_READ. */
   const how = (snap, e) => ({ ...known.get(keyOf(snap, e))?.how });
 
-  return { mark, study, stale, how, unread, follow, skip };
+  return { mark, study, stale, how, unread, follow, skip, mine };
 }
 
 module.exports = { NOT_READ, applies, buttonSized, secretNear, joined, createClues };

@@ -138,6 +138,7 @@ function connectParts() {
   } catch (error) { voice = null; console.error(`Voice: ${error.message}`); }
 
   hands.setMakeWay?.(letThrough);
+  hands.setStepAside?.(stepAside);
   const run = hands.run;
   hands = { ...hands, run: async (call, signal) => { if (hands.ACTING?.has(call.name)) await stepAside(); return run(call, signal); } };
   const made = part('./assistant');
