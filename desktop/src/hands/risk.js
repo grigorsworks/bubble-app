@@ -273,9 +273,12 @@ function onlyGoesOn(label) {
 }
 const SHOP_TALK = ['add to cart', 'add to bag', 'add to basket', 'shopping cart', 'your cart', 'your basket', 'your bag', 'checkout', 'buy now', 'place order', 'your order', 'subtotal', 'shipping', 'delivery', 'in stock',
   'warenkorb', 'versand', 'lieferung', 'zwischensumme', 'carrito', 'envío', 'cesta', 'panier', 'livraison', 'sous-total', 'carrello', 'spedizione', 'winkelwagen', 'koszyk', 'количка', 'доставка', 'корзин', 'купи', '购物车', 'カート', '장바구니'];
+/** Only a shop has these, also when no price is in view. */
+const SELLS_ANYWAY = ['add to cart', 'add to bag', 'add to basket', 'in den warenkorb', 'añadir al carrito', 'ajouter au panier', 'aggiungi al carrello', 'in winkelwagen', 'do koszyka', 'добави в количката', 'добавить в корзину', '加入购物车', 'カートに入れる', '장바구니에 담기'];
 /** The page sells something: a price is in view beside shop words. There “Proceed” alone may pay. */
 function isShop(page) {
   const t = String(page || ''), low = t.toLowerCase();
+  if (SELLS_ANYWAY.some((x) => low.includes(x))) return true;
   return SHOP_TALK.some((x) => low.includes(x)) && sums.test(t);
 }
 /** “View order & confirm” */
@@ -301,6 +304,90 @@ function atTill(s, inDialog = false, web = true) {
   // In an app's own window a name in quotes is a file: “Payment plan.docx”.
   return bills(web ? s.dialogText || '' : String(s.dialogText || '').replace(/[“"][^”"]*[”"]/g, ''));
 }
+
+// ---------- things without a name ----------
+
+// The rules of the Mac app (nameless, saysOtherwise, linkPays, pointsToPaying, unnamed), with the same words.
+
+/** No letters or digits to go by, such as an icon from a font. A single plain sign says enough: “+”. */
+function nameless(label) {
+  const signs = visible(label).trim();
+  return !words(fold(signs)).length && !(Array.from(signs).length === 1 && '+-−–=%.,×÷*/‹›<>←→↓√'.includes(signs));
+}
+const OTHER_JOBS = 'menu search close back next previous prev home help language cart basket bag wishlist favorite favorites favourite favourites heart like share account profile login logout zoom play pause mute volume filter sort scroll remove delete edit settings info warenkorb suche schliessen zuruck'.split(' ');
+const JOB_FILL = 'icon button btn link picture image img photo slide svg nav navigation header toggle open show view the your my site main mobile desktop to a add item from page'.split(' ');
+const PICTURE_PARTS = ['picture', 'image', 'photo', 'slide', 'slider', 'slick', 'swiper', 'carousel', 'gallery'];
+/** Words that go a step on. Beside one of these another name in the code proves nothing. */
+const GOES_ON = ['submit', 'order', 'confirm', 'proceed', 'continue', 'next', 'step', 'place', 'complete', 'finish', 'accept', 'go'];
+/** Names in the code end in numbers that say nothing: “placeYourOrder1”. */
+const codeName = (t) => splitName(t).replace(/\p{N}/gu, ' ');
+/** Whether a tooltip or name in the code clearly says something else than buying: “menuButton”, “Next picture”. “icon7” says nothing.
+    A class says less than an id: “btn-info” is a colour, and “cart” may be the whole form. */
+function saysOtherwise(hint, asClass = false) {
+  const w = words(fold(codeName(hint))), all = new Set(w), has = (list) => list.some((x) => all.has(x));
+  const jobs = new Set([...OTHER_JOBS, 'minicart', 'hamburger', 'burger', 'searchsubmit']), fill = new Set([...JOB_FILL, ...PICTURE_PARTS, 'modal', 'dialog', 'popup', 'overlay', 'drawer', 'bubble', 'mini', 'count']);
+  // The next step may be the one that pays, the next picture isn't.
+  if (!has(PICTURE_PARTS)) jobs.delete('next');
+  if (all.has('search')) fill.add('submit');
+  if (has(['quantity', 'qty'])) { for (const x of ['plus', 'minus', 'increase', 'decrease']) jobs.add(x); fill.add('quantity').add('qty'); }
+  if (asClass) {
+    jobs.delete('info');
+    if (!has(['icon', 'bubble', 'drawer', 'toggle', 'link', 'count', 'mini'])) for (const x of ['cart', 'basket', 'bag']) jobs.delete(x);
+  }
+  return w.some((x) => jobs.has(x)) && w.every((x) => jobs.has(x) || fill.has(x));
+}
+/** The same for everything known about it. Where money is due only its own tooltip or id counts, not its classes. */
+function elementSaysOtherwise(e, due) {
+  if (saysOtherwise(e.hint)) return true;
+  const parts = String(e.code || '').split(' | ');
+  const goes = (t) => words(fold(codeName(t))).some((x) => GOES_ON.includes(x));
+  return !due && !goes(e.hint) && parts.some((p) => saysOtherwise(p, true)) && !parts.some((p) => goes(p) && !saysOtherwise(p, true));
+}
+/** Names in a page's code that only a paying button has. Few and plain, because code is full of short words. */
+const codeWords = new Words(`buy, buynow, purchase, pay, paynow, payment, checkout, checkoutnow, place order, placeorder, order now, ordernow, subscribe, donate, donation, paypal, applepay, googlepay, gpay, amazonpay, samsungpay, shoppay, afterpay, klarna, venmo, cashapp,
+  place your order, placeyourorder, btn order, order btn, order button, button order, btnorder*, orderbtn*,
+  one click, oneclick, 1 click, 1click, preorder, pre order, upgrade, renew, book now, booknow, rent now, rentnow, reserve now, buybutton*, buybtn*, btnbuy*, paybutton*, paybtn*, btnpay*, checkoutb*, orderbutton*, donatebutton*, donatebtn*, subscribebutton*, subscribebtn*,
+  kaufen, bezahlen, bestellen, kasse, comprar, pagar, acheter, payer, acquista`);
+const PAY_HOSTS = ['pay', 'payment', 'payments', 'buy', 'checkout', 'donate', 'kasse'];
+const PAY_STEPS = ['buy', 'buynow', 'pay', 'paynow', 'payment', 'payments', 'purchase', 'checkout', 'checkoutnow', 'checkouts', 'subscribe', 'subscription', 'donate', 'donation', 'preorder', 'upgrade', 'ordernow', 'placeorder',
+  'kaufen', 'bezahlen', 'bestellen', 'kasse', 'comprar', 'pagar', 'acheter', 'payer', 'acquista'];
+const STEP_FILL = ['now', 'secure', 'start', 'one', 'click', 'page', 'onepage', 'step', 'to', 'go', 'your', 'order', 'session', 'index', 'html', 'php', 'aspx'];
+const ARTICLES = ['blog', 'blogs', 'news', 'article', 'articles', 'docs', 'help', 'support', 'wiki', 'guide', 'guides', 'forum', 'press', 'magazine'];
+/** Whether a link without a name leads to a place to pay. Stricter than for an address the user asked for. */
+function linkPays(link) {
+  const u = link ? webAddress(link) : null;
+  if (!u) return false;
+  const host = u.hostname.toLowerCase().split('.').filter(Boolean);
+  let path = u.pathname;
+  try { path = decodeURIComponent(path); } catch { /* keep it as written */ }
+  const parts = path.split('/').filter(Boolean).map((x) => words(fold(splitName(x))));
+  if (host.length > 2 && (PAY_HOSTS.includes(host[0]) || host.slice(0, -2).includes('checkout'))) return true;
+  if (host.slice(-2).join('.') === 'paypal.me') return true;
+  // A part of the path that says nothing else: “/checkout”, “/buy-now”, “/subscribe.php”.
+  if (parts.some((p) => p.length && p.some((x) => PAY_STEPS.includes(x)) && p.every((x) => PAY_STEPS.includes(x) || STEP_FILL.includes(x) || /^\d+$/.test(x)))) return true;
+  return !parts.some((p) => p.length === 1 && ARTICLES.includes(p[0])) && pays(url(link));
+}
+/** Something without a name, judged by its names in the code, the link behind it and the words drawn on it. */
+function pointsToPaying(e, s) {
+  // Each name by itself: “btn” and “order-2” side by side are only a layout.
+  if (String(e.code || '').split(' | ').some((p) => codeWords.found(splitName(p)) || codeWords.found(codeName(p)))) return true;
+  if (String(e.link || '').split('\n').some(linkPays)) return true;
+  // The words are judged as if they were the button's name, line by line and together.
+  const lines = String(e.drawn || '').split(/[\r\n\u2028\u2029]+/).filter(Boolean);
+  return (lines.length > 1 ? [...lines, lines.join(' ')] : lines).some((line) =>
+    pays(clickOne({ ...s, element: { ...e, kind: 'button', role: 'button', label: line, hint: '', code: '', link: '', drawn: '', inWeb: true } })));
+}
+/** Nothing of the page was read, and what has the keyboard isn't known either. */
+const unreadPage = (s) => !!s.unseen && !(s.focus && s.focus.inWeb && !/^document/.test(s.focus.role) && (s.focus.kind === 'field' || !nameless(s.focus.label)));
+/** What the user needs to decide about something without a name, where it may cost money. */
+function unnamed(e, s, place, known) {
+  const title = clean(s.window, 60), on = isBrowser(s.app) && title ? `on “${title}”` : `in ${place}`;
+  const what = /^(image|icon)$/.test(e.role) ? 'a picture' : { button: 'a button', link: 'a link', checkbox: 'a checkbox', menuitem: 'a menu item' }[e.kind];
+  const why = known || (unreadPage(s) ? 'Bubble can’t read this page.' : what ? 'Bubble can’t tell what it does.' : 'Bubble can’t tell what is there.');
+  return bill(`Click ${what ? `${what} without a name` : 'a spot'} ${on}? ${why}`);
+}
+/** These choose something and don't buy. */
+const chooses = (e) => e.kind === 'radio' || ['slider', 'scrollbar', 'spinbutton', 'spinner', 'disclosuretriangle'].includes(e.role);
 
 // ---------- places ----------
 
@@ -377,7 +464,10 @@ function element(raw, app = {}) {
   if (raw.editable === true || raw.role === 'text' || (kind === 'text' && raw.focused)) kind = 'field';
   const label = String(raw.label || ''), hint = String(raw.hint || '');
   const secret = !!raw.secret || role === 'passwordtext' || (kind === 'field' && isSecretField(`${label} ${hint}`));
-  return { kind, role, label, hint, secret, value: secret || raw.value == null ? '' : String(raw.value), inWeb, inDialog: !!raw.inDialog, focused: !!raw.focused, enabled: raw.enabled !== false, terminal: role === 'terminal' };
+  return { kind, role, label, hint, secret, value: secret || raw.value == null ? '' : String(raw.value), inWeb, inDialog: !!raw.inDialog, focused: !!raw.focused, enabled: raw.enabled !== false, terminal: role === 'terminal',
+    // What was found out about something without a name; empty when unknown: id and classes (parts joined by " | "),
+    // the address behind it, and the words read from its picture (one per line).
+    code: String(raw.code || ''), link: String(raw.link || ''), drawn: String(raw.drawn || '') };
 }
 
 const isSecretField = (text) => !!text && secretWords.found(splitName(text));
@@ -663,6 +753,7 @@ function clickOne(s, kind = '') {
   // A right click only opens a menu, but on a bare surface the app decides what it does.
   if (kind === 'right' && !e.inWeb) return e.kind === 'surface' && !words(fold(all)).length ? odd(`Right-click a spot in ${place}?`) : SAFE;
   if (e.kind === 'menu' || harmless) return SAFE;
+  if (e.inWeb && nameless(e.label) && pointsToPaying(e, s)) return unnamed(e, s, place, 'It looks like it is for buying.');
   if (/^(close|x|✕|×)$/i.test(e.label.trim()) && e.kind === 'button') {
     return s.unsaved ? ask(`Close “${clean(s.window, 60)}” in ${place}? It has changes that aren’t saved.`, 'closing') : minor(`Close a window in ${place}?`);
   }
@@ -684,6 +775,8 @@ function clickOne(s, kind = '') {
   const buys = (!news && !about && (boxed || (command && (payWords.found(all) || confirmsOrder(said)))))
     || (button && isPrice(said, link)) || ((e.kind === 'button' || link || (box && !!s.shop)) && ordersAlone(said))
     || ((link || box) && !news && endsInOrder(said)) || (!!s.shop && (button || box) && onlyGoesOn(said));
+  // In a shop, where money is due or on an unread page a name in the code is no name: very many buttons have one, such as “icon7”.
+  if ((e.inWeb || (unreadPage(s) && e.kind === 'surface')) && (till || s.shop) && !buys && nameless(e.label) && !chooses(e) && !elementSaysOtherwise(e, till)) return unnamed(e, s, place);
   /** This click pays, or says yes where money is due. */
   const costs = buys || (!isElsewhere(said) && (till || (command && !news && !about && kindOf(all) === 'paying')));
 
@@ -724,7 +817,7 @@ function clickOne(s, kind = '') {
     if (!words(fold(all)).length && !plain) {
       const spot = ['surface', 'text', 'titled'].includes(e.kind);
       // In a shop it may be the picture that buys.
-      if (s.shop) return bill(`Click ${spot ? 'a spot' : name} in ${place}? Bubble can’t tell what ${spot ? 'is there' : 'it does'}.`);
+      if (s.shop && !chooses(e) && !elementSaysOtherwise(e, till)) return bill(`Click ${spot ? 'a spot' : name} in ${place}? Bubble can’t tell what ${spot ? 'is there' : 'it does'}.`);
       // A button with no name can be a paper plane or a bin.
       if (!spot) return ask(`Click ${name} in ${place}? Bubble can’t tell what it does.`);
       return s.truncated ? ask(`Click a spot in ${place}? Bubble can’t tell what is there.`) : odd(`Click a spot in ${place}? Bubble can’t tell what it does.`);
@@ -781,6 +874,10 @@ function type(text, s) {
   if (!f || f.kind !== 'field') {
     const q = `Type into ${place}? Bubble can’t see which field is active.`;
     // A new line or a space presses the active button, which may be the one that pays.
+    if (!s.element && s.focus && /\s/.test(text)) {
+      const there = pressOne({ mods: new Set(), key: 'space', combo: 'space' }, s);
+      if (pays(there)) return there;
+    }
     if (atTill(s) || (s.shop && /\s/.test(text))) return bill(q);
     return lines || command || s.ocr || s.unseen || isBank(s) || bankNames.found(s.window) || shopWords.found(s.window) ? ask(q, 'typing') : minor(q);
   }
@@ -925,5 +1022,5 @@ function judge(call, s = {}) {
 
 module.exports = {
   COSTS, pays, isShop, isTill, isMail, isEditorApp, judge, together, RANK, kindOf, isFileManager, looksLikeCommand, typedAddress, click, type, press, pressOne, url, webAddress, element, isSecretField, looksLikeCard, parseKeys, shown, movesFocus, closesAll, isSystemKey,
-  isPasswordManager, isTerminal, isSystemPrompt, isSettings, isBrowser, clean, fold,
+  isPasswordManager, isTerminal, isSystemPrompt, isSettings, isBrowser, clean, fold, nameless, saysOtherwise, linkPays, pointsToPaying,
 };

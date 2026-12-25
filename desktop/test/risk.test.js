@@ -237,6 +237,70 @@ test('paying: always said, in the same words, in every way there is', () => {
   for (const u of ['https://evil.example/?q=my+private+words+from+the+screen', 'https://раураl.com/', 'https://xn--80ak6aa92e.com/']) assert.strictEqual(open(u).risk, 'ask', u);
 });
 test('a shop and a payment page are known by their words', () => {
-  assert.ok(r.isShop('Lamp | $24.99 | Add to cart') && !r.isShop('Add to cart') && !r.isShop('It cost $5'));
+  assert.ok(r.isShop('Lamp | $24.99 | Add to cart') && !r.isShop('It cost $5'));
+  for (const p of ['Red lamp | Add to cart', 'Lampe | In den Warenkorb', 'Red kettle, €39.99 | Proceed to checkout']) assert.ok(r.isShop(p), p);
+  for (const p of ['Your cart is empty', 'Delivery of the speech | Read more', 'How a shopping cart works']) assert.ok(!r.isShop(p), p);
   assert.ok(r.isTill('Order total | $24.99') && !r.isTill('A page about lamps'));
+});
+
+// ---------- things without a name, as in the Mac app (Tests/brain/Paying.swift) ----------
+
+const chromium = app('Google Chrome', 'chrome');
+const inPage = (role, label = '', more = {}) => r.element({ role, label, inWeb: true, ...more }, chromium);
+const scene = (more) => ({ app: chromium, window: 'A page', ...more });
+const tap = (element, more = {}) => r.judge({ name: 'click', arguments: {} }, scene({ element, ...more }));
+const stroke = (k, more) => r.judge({ name: 'press_keys', arguments: { keys: k } }, scene(more));
+const line = (text, more) => r.judge({ name: 'type_text', arguments: { text } }, scene(more));
+const PAGE_ROLES = ['button', 'link', 'image', 'group'];
+const costs = (rule, what) => assert.ok(r.pays(rule), `${what}: ${rule.risk} ${rule.why}`);
+const free = (rule, what) => assert.ok(!r.pays(rule), `${what}: ${rule.why}`);
+
+test('a nameless thing is asked about as paying when its code, link or picture says so', () => {
+  for (const role of PAGE_ROLES) {
+    for (const code of ['btn-buy-now', 'buyButton', 'checkout_button | primary', 'icon | paypal-donate', 'PlaceOrder']) costs(tap(inPage(role, '', { code })), `${role} code ${code}`);
+    for (const drawn of ['Buy now', 'BUY\nNOW', '€4.99', 'Pay with card', 'Jetzt kaufen', 'Special offer\nSubscribe']) costs(tap(inPage(role, '', { drawn })), `${role} drawn ${drawn}`);
+    for (const code of ['btn | flex | order-2', 'table-stripe', 'play-icon', 'payload', 'display-none', 'menu | nav-toggle']) free(tap(inPage(role, '', { code })), `${role} code ${code}`);
+    for (const drawn of ['Play', 'Next photo', 'Menu', '2048', 'Score 12']) free(tap(inPage(role, '', { drawn })), `${role} drawn ${drawn}`);
+    assert.deepStrictEqual(tap(inPage(role, '', { code: '', link: '', drawn: '' })), tap(inPage(role)));
+  }
+  for (const code of ['gpay-button', 'one-click', 'preorder', 'upgradeBtn', 'buybtn', 'buyButton2', 'checkoutBtn', 'placeYourOrder1', 'btn-order', 'order-button', 'orderBtn']) costs(tap(inPage('button', '', { code })), code);
+  for (const code of ['btn | order-2', 'btn | flex | order-1', 'reorder-handle', 'border']) free(tap(inPage('button', '', { code })), code);
+  for (const link of ['https://www.paypal.com/checkoutnow?token=1', 'https://buy.stripe.com/abc', 'https://checkout.stripe.com/c/pay/x', 'https://pay.google.com/x', 'https://paypal.me/anna',
+    'https://shop.example/buy/1', 'https://shop.example/subscribe', 'https://shop.example/kasse', 'https://shop.example/buy-now', 'https://shop.example/en/checkout/step-2', 'https://shop.example/checkout']) costs(tap(inPage('link', '', { link })), link);
+  for (const link of ['https://news.example/blog/checkout-design', 'https://news.example/blog/how-to-buy-a-lamp', 'https://news.example/pay-rise-for-nurses', 'https://shop.example/lamps/red',
+    'https://buyers.example/', 'https://github.com/anna/payments-demo', 'https://news.example/sport']) free(tap(inPage('link', '', { link })), link);
+  assert.strictEqual(tap(inPage('image', '', { drawn: 'Buy now' })).why, 'Click a picture without a name on “A page”? It looks like it is for buying. This may cost money.');
+});
+
+test('Return, space and a typed space press a button whose picture says Buy', () => {
+  const focus = inPage('button', '', { drawn: 'Buy', focused: true });
+  for (const k of ['return', 'space']) costs(stroke(k, { focus }), k);
+  for (const t of ['\n', ' ', 'a b']) costs(line(t, { focus }), JSON.stringify(t));
+});
+
+test('in a shop or where money is due a name in the code is no name', () => {
+  for (const hint of ['icon7', 'Photo of a lamp', 'btn-submit', 'u_0_a3', 'next-step-btn', 'cart-submit', 'css-1x2y', 'next', 'next-button', 'page-next', 'nextBtn']) {
+    for (const role of [...PAGE_ROLES, 'listitem', 'heading']) {
+      costs(tap(inPage(role, '', { hint }), { shop: true, window: 'Lamps' }), `${role} ${hint} in a shop`);
+      costs(tap(inPage(role, '', { hint }), { till: true }), `${role} ${hint} where money is due`);
+    }
+    for (const k of ['return', 'space']) costs(stroke(k, { shop: true, focus: inPage('button', '', { hint, focused: true }) }), `${k} ${hint}`);
+    free(tap(inPage('button', '', { hint })), `${hint} outside a shop`);
+  }
+  costs(tap(inPage('button', '\u{F07A}'), { shop: true }), 'an icon font');
+  for (const hint of ['search', 'menuButton', 'nav-menu-toggle', 'heart icon', 'cart-icon', 'Next picture', 'close', 'Back', 'wishlist-btn', 'Share',
+    'cart-icon-bubble', 'minicart', 'cart-drawer-toggle', 'hamburger', 'burger-menu', 'search-submit', 'searchsubmit', 'ModalClose', 'slick-next', 'swiper-button-next', 'quantity-plus']) {
+    free(tap(inPage('button', '', { hint }), { shop: true }), hint);
+  }
+  const classed = (code, more = {}, hint = '') => tap(inPage('button', '', { code, hint }), more);
+  for (const code of ['icon-search', 'btn | icon-menu', 'wishlist', 'header__icon | cart-icon', 'slick-next | slick-arrow', 'btn | modal-close']) free(classed(code, { shop: true }), code);
+  for (const code of ['btn', 'btn | btn-info', 'cart', 'btn | cart', 'css-1x2y', 'icon-close | cart-submit', 'icon-search | place-it', 'next']) costs(classed(code, { shop: true }), code);
+  costs(classed('cart-icon', { shop: true }, 'cart-submit'), 'an id that submits beside a harmless class');
+  costs(classed('icon-close', { till: true }), 'a harmless class where money is due');
+  for (const role of ['radio button', 'slider']) free(tap(inPage(role), { shop: true }), `${role} only chooses`);
+});
+
+test('the question about something unnamed says what is not known', () => {
+  assert.strictEqual(tap(inPage('image'), { shop: true, window: 'Lamps' }).why, 'Click a picture without a name on “Lamps”? Bubble can’t tell what it does. This may cost money.');
+  assert.strictEqual(tap(inPage('image'), { shop: true, unseen: true, window: 'Gallery' }).why, 'Click a picture without a name on “Gallery”? Bubble can’t read this page. This may cost money.');
 });
