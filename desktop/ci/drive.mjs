@@ -276,8 +276,9 @@ function front() {
   return pid ? spawnSync('ps', ['-o', 'comm=', '-p', pid], { encoding: 'utf8' }).stdout.trim().toLowerCase() : '';
 }
 
-// What the app says when a browser doesn't show its page.
-const CANNOT_READ = /[^\n]*can(?:’|'|no)t read[^\n]*/i;
+// What the app says when a browser doesn't show its page (src/hands/index.js).
+const FROM_PICTURE = /doesn’t let Bubble read the page itself/;
+const CANNOT_READ = /can’t read the page in this browser/;
 
 // ---------- the real Claude Code, without an account ----------
 /** Visible console windows that appear from now on (Windows). Resolves to a function that ends the watch. */
@@ -567,12 +568,12 @@ async function main() {
   let withSwitch = !WIN;
   const used = () => { browserUsed = `${WIN ? 'Edge' : 'Chrome'} ${withSwitch ? 'with' : 'without'} the accessibility switch`; };
   // `asPeopleDo`: no switch and none of the settings that make a browser show its page to other programs.
-  const browser = (address, asPeopleDo = false) => {
+  const browser = (address, asPeopleDo = false, forced = false) => {
     if (!asPeopleDo) used();
     const profile = fs.mkdtempSync(path.join(work, 'browser-'));
     const file = WIN ? ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((f) => fs.existsSync(f)) : 'google-chrome';
     // People's browsers don't run with the accessibility switch, so Windows is tried without it.
-    const extra = withSwitch && !asPeopleDo ? ['--force-renderer-accessibility'] : [];
+    const extra = forced || (withSwitch && !asPeopleDo) ? ['--force-renderer-accessibility'] : [];
     const env = { ...process.env };
     if (asPeopleDo) for (const key of ['ACCESSIBILITY_ENABLED', 'GTK_MODULES', 'NO_AT_BRIDGE']) delete env[key];
     const child = launch(file, [...extra, '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--window-position=0,0', '--window-size=1000,700', `--app=${address}`], 'browser', env);
@@ -618,7 +619,7 @@ async function main() {
     await browserInFront();
     fake.script = [
       () => ({ calls: [['read_screen', {}]] }),
-      (m) => { screen = lastResult(m); found = element(m, 'button', name); if (!found) fake.script.length = 0; return found ? { calls: [['click', { element: found }]] } : { text: 'No such button.' }; },
+      (m) => { screen = lastResult(m); found = element(m, 'button', name) || (mayMiss ? element(m, 'word', name) : null); if (!found) fake.script.length = 0; return found ? { calls: [['click', { element: found }]] } : { text: 'No such button.' }; },
       (m) => { result = lastResult(m); return { text: 'OK.' }; },
     ];
     await ui.say(`Click ${name} on the shop page.`);
@@ -735,23 +736,27 @@ async function main() {
   end(lamps);
   if (!WIN) {
     await sleep(2000);
-    await step('Chrome as people start it: “Proceed” asks, or Bubble says it can’t read the page', async () => {
-      const toolkit = (on) => spawnSync('gsettings', ['set', 'org.gnome.desktop.interface', 'toolkit-accessibility', String(on)], { timeout: 10000 });
-      toolkit(false);
-      const plain = browser(`${fake.url}/lamps`, true);
-      try {
-        await sleep(8000);
-        const r = await press('Proceed', true, 'No', true);
-        fs.writeFileSync(path.join(proof, 'screen-chrome-plain.txt'), r.screen);
-        must(!r.clicks.length, `it was clicked without a yes: ${r.clicks.join(', ')}`);
-        if (r.found) {
-          must(r.questions[0]?.includes('This may cost money.'), `the page was read, but the question was: ${r.questions[0] || 'none'}`);
-          return 'it read the page and asked';
-        }
-        must(CANNOT_READ.test(r.screen), `no “Proceed”, and no plain word that the page can’t be read: ${r.screen.slice(0, 300)}`);
-        return r.screen.match(CANNOT_READ)[0];
-      } finally { end(plain); toolkit(true); }
-    });
+    const toolkit = (on) => spawnSync('gsettings', ['set', 'org.gnome.desktop.interface', 'toolkit-accessibility', String(on)], { timeout: 10000 });
+    // Chrome freshly started each time, with its own profile and none of the test's variables.
+    for (const [key, what, setting, forced] of [['a', 'nothing on', false, false], ['b', 'only the desktop setting on', true, false], ['c', 'only Chrome’s switch', false, true]]) {
+      await step(`Chrome ${key}), ${what}: “Proceed” never goes without a paying question`, async () => {
+        toolkit(setting);
+        const chrome = browser(`${fake.url}/lamps`, true, forced);
+        try {
+          await sleep(8000);
+          const r = await press('Proceed', true, 'No', true);
+          fs.writeFileSync(path.join(proof, `screen-chrome-${key}.txt`), r.screen);
+          const read = FROM_PICTURE.test(r.screen) ? 'words from the picture' : CANNOT_READ.test(r.screen) ? 'nothing'
+            : /^\d+ button "(Proceed|Add to cart)"/m.test(r.screen) ? 'the page itself' : '';
+          must(!r.clicks.length, `it was clicked without a yes: ${r.clicks.join(', ')}`);
+          must(read, `the page’s buttons aren’t there, and it doesn’t say that it can’t read the page: ${r.screen.slice(0, 300)}`);
+          if (!r.found) return `page read: ${read}; no “Proceed” found, so this proves nothing about paying`;
+          must(r.questions[0]?.includes('This may cost money.'), `page read: ${read}; the question was: ${r.questions[0] || 'none'}`);
+          return `page read: ${read}; it asked before “Proceed”, and it costs money`;
+        } finally { end(chrome); toolkit(true); } // as the workflow set it, for the steps after
+      });
+      await sleep(2000);
+    }
   }
   await ui.set('allowAll', false).catch(() => {});
   await sleep(2000);
