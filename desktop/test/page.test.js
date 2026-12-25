@@ -27,6 +27,8 @@ class Node {
   // Drawn: in the page and nothing around it hidden, as style.css says it.
   getClientRects() { let n = this; for (; n.up; n = n.up) if (n.hidden) return []; return n.tagName === 'DOCUMENT' ? [{}] : []; }
   get out() { for (let n = this; n; n = n.up) if (n.classList.contains('waiting') || (n.id === 'closed' && (n.classList.contains('away') || n.classList.contains('blank')))) return true; return false; }
+  get isConnected() { let n = this; while (n.up) n = n.up; return n.tagName === 'DOCUMENT'; }
+  remove() { if (this.up) this.up.kids = this.up.kids.filter((k) => k !== this); this.up = null; }
   focus() {} select() {} scrollIntoView() {} setPointerCapture() {}
   getBoundingClientRect() { return { x: 0, y: 0, left: 0, bottom: 0, width: 100, height: 100 }; }
   animate() { return { finished: Promise.resolve(), cancel() {} }; }
@@ -40,6 +42,7 @@ const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
 /** The page with a pretend main program. `slow` holds the answers to a call until they are let go. */
 async function start(waiting = null) {
+  const errors = [];
   let page = { waiting };
   const doc = new Node('document'), root = new Node('html');
   doc.append(root);
@@ -66,7 +69,7 @@ async function start(waiting = null) {
     on: (name, f) => { events[name] = f; },
   };
   const Saturn = { mount() {}, move() {}, show() {}, hear() {}, glow: () => new Node('i'), svg: () => '' };
-  const box = vm.createContext({ document: doc, location: { search: '' }, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, performance: { now: () => performance.now() + 1000 }, console,
+  const box = vm.createContext({ document: doc, location: { search: '' }, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, performance: { now: () => performance.now() + 1000 }, console: { ...console, error: (...a) => errors.push(a.map(String).join(' ')) },
     matchMedia: () => ({ matches: false }), getComputedStyle: (n) => ({ visibility: n.out ? 'hidden' : 'visible' }), requestAnimationFrame: (f) => setTimeout(f, 1), addEventListener() {}, removeEventListener() {}, innerWidth: 100, innerHeight: 100, Saturn, Logos: new Proxy({}, { get: () => '' }),
     Motion: require('../src/renderer/motion'), navigator: {} });
   box.window = box; box.bubble = api;
@@ -74,7 +77,7 @@ async function start(waiting = null) {
   await tick();
   page = {
     run: (code) => vm.runInContext(code, box), waiting, get inSight() { return doc.querySelectorAll('.question').filter((n) => n.getClientRects().length && !n.out).length; },
-    doc, sent, answers, tell, hold, chats,
+    doc, errors, sent, answers, tell, hold, chats,
     question: () => doc.querySelector('.question')?.textContent || '',
     stops: () => [...doc.querySelectorAll('[aria-label]')].some((n) => n.attrs['aria-label'] === 'Stop' && !n.hidden) || !doc.querySelector('#pill-stop').hidden,
     type(text) { const t = doc.querySelector('textarea'); t.value = text; t.fire('input'); t.fire('keydown', { key: 'Enter' }); },
@@ -219,4 +222,40 @@ test('an old answer about the open question never brings back one that was answe
   go();
   await tick(20);
   assert.equal(page.inSight, 0);
+});
+
+for (const [what, breakIt] of [
+  ['one message', "reply = () => { throw new TypeError('broken') }; state.chat.messages.push({ id: 'x', fromUser: false, text: 'Hm' })"],
+  ['the steps', "state.steps = [{ state: 'running', get text() { throw new TypeError('broken'); } }]"],
+  ['the whole transcript', "Object.defineProperty(state.chat, 'messages', { get() { throw new TypeError('broken'); } })"],
+  ['the chat list', "renderChats = () => { throw new TypeError('broken') }"],
+  ['the chat page', "state.page = 'settings'; buildChat = () => { throw new TypeError('broken') }"],
+]) {
+  test(`${what} can’t be drawn: the question still shows once, can be answered, and the fault is written down`, async () => {
+    const page = await start();
+    page.type('Click Proceed');
+    await tick(20);
+    page.run(breakIt.replace(/^(\w+) = /, 'globalThis.$1 = '));
+    page.ask();
+    if (what === 'the chat list') page.run("showPage('chat')");
+    assert.equal(page.inSight, 1);
+    assert.equal(page.doc.querySelectorAll('.question').length, 1);
+    assert.match(page.errors.join('\n'), /TypeError: broken/);
+    assert.match(page.run("past.join(' | ')"), /failed .*TypeError/);
+    await tick(650);
+    YES(page).click();
+    assert.deepEqual(page.answers, ['yes']);
+    assert.equal(page.inSight, 0);
+  });
+}
+test('an error while the window opens: it shows all the same, with the question', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.ask();
+  page.run("globalThis.good = morph; globalThis.morph = () => { throw new TypeError('broken') }");
+  await assert.rejects(page.tell('open', { open: true, round: 5, spot: { x: 0, y: 0, w: 10, h: 10, width: 100, height: 100 } }), /broken/, 'the error is reported');
+  assert.match(page.run("past.join(' | ')"), /failed opening: TypeError/);
+  assert.equal(page.run('win.className'), '');
+  assert.equal(page.inSight, 1);
 });

@@ -37,6 +37,7 @@ let watches = []; // the tasks of this step that may click on a test page
 const closing = []; // how long the big window took to close, in ms
 let taskFrom = Date.now(); // when the newest task was given to Bubble
 let pressed = { Yes: 0, No: 0 }; // how often the test pressed them in this step
+const pageErrors = []; // what went wrong inside Bubble's own page, from its start: { at, text }
 const slowPictures = []; // written into the summary; they fail nothing
 let pictureQueue = Promise.resolve(), camera = null;
 const PAYS = 'This may cost money.';
@@ -129,6 +130,23 @@ async function until(what, fn, ms = 30000) {
   }
   throw new Error(`Timed out waiting for ${what}${last ? ` (${last})` : ''}`);
 }
+/** Exceptions, rejections nobody caught, and what the page itself writes down as an error, with line and time. */
+function heardError({ method, params }) {
+  let text = '', where = null;
+  if (method === 'Runtime.exceptionThrown') {
+    const e = params.exceptionDetails;
+    text = `${e.text} ${e.exception?.description || e.exception?.value || ''}`;
+    where = e.stackTrace?.callFrames[0] || e;
+  } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
+    text = params.args.map((a) => a.description || a.value || '').join(' ');
+    where = params.stackTrace?.callFrames[0];
+  } else return;
+  if (pageErrors.length >= 200) return;
+  const line = where ? ` [${String(where.url || '').split('/').pop()}:${where.lineNumber + 1}]` : '';
+  pageErrors.push({ at: new Date(params.timestamp).toISOString().slice(11, 23), text: `${text.replace(/\s+/g, ' ').trim().slice(0, 700)}${line}` });
+}
+const errorList = (list) => list.map((e) => `  ${e.at} ${e.text}`).join('\n');
+
 async function connect() {
   const target = await until('the window', async () => {
     const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
@@ -138,7 +156,14 @@ async function connect() {
   await new Promise((ok, no) => { socket.onopen = ok; socket.onerror = () => no(new Error('could not connect to the window')); });
   let n = 0;
   const waiting = new Map();
-  socket.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
+  socket.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.method) return heardError(d);
+    waiting.get(d.id)?.(d);
+    waiting.delete(d.id);
+  };
+  // This also brings what was thrown before this connection was made.
+  socket.send(JSON.stringify({ id: ++n, method: 'Runtime.enable' }));
   const run = (expression) => new Promise((ok, no) => {
     const id = ++n;
     const timer = setTimeout(() => no(new Error('the window did not answer')), 15000);
@@ -307,6 +332,7 @@ function step(name, fn, ms = 120000) {
     }
     let note = '', why = null, ahead = '';
     heard = []; watches = []; pressed = { Yes: 0, No: 0 };
+    const errorsBefore = pageErrors.length;
     try {
       seen = '';
       note = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`took more than ${ms / 1000} s`)), ms); })]) || '';
@@ -332,13 +358,15 @@ function step(name, fn, ms = 120000) {
     if (why === null) rows.push([name, 'yes', note]);
     else {
       // Only made-up pages and files are on these computers, so all of it may go into the log.
-      console.log(`--- ${name}\n${why}\nin front: ${ahead || 'nothing'}\nthe screen text Bubble got last in this step:\n${seen || '(none)'}\n---`);
+      console.log(`--- ${name}\n${why}\nin front: ${ahead || 'nothing'}\nthe screen text Bubble got last in this step:\n${seen || '(none)'}\nerrors in Bubble's page since its start:\n${errorList(pageErrors) || '  (none)'}\n---`);
       rows.push([name, 'NO', `${why} [in front: ${ahead || 'nothing'}]`]);
       if (seen) details.push([name, seen]);
     }
     // An old task still running would take the next step's scripted reply.
     if (page && !gone()) try { await idle(10000); } catch (e) { console.log(`after ${name}: ${e.message}`); }
     await picture(name);
+    // Written down in a step that passed too, where it is no failure yet.
+    if (rows.at(-1)[1] === 'yes' && pageErrors.length > errorsBefore) console.log(`  errors in Bubble's page during “${name}”:\n${errorList(pageErrors.slice(errorsBefore))}`);
     console.log(rows.at(-1).join(' | '));
   })();
 }
@@ -1225,6 +1253,7 @@ function finish() {
   const table = [`### ${WAYLAND ? `Wayland (${WAYLAND}), a measurement` : process.platform}: ${rows.filter((r) => r[1] === 'NO').length} of ${rows.length} steps failed`, '', '| Step | Passed | Note |', '|---|---|---|',
     ...rows.map((r) => `| ${cell(r[0])} | ${r[1]} | ${cell(r[2])} |`), '',
     `Browser for the test pages: ${browserUsed}.`,
+    `Errors in Bubble's own page: ${pageErrors.length ? `${pageErrors.length}: ${pageErrors.slice(0, 20).map((e) => cell(`${e.at} ${e.text}`)).join('; ')}` : 'none'}.`,
     ...(slowPictures.length ? [`Pictures that took over 3 s (they fail nothing): ${slowPictures.join('; ')}.`] : []),
     `What Bubble said about reading each page: ${[...pages].map(([name, said]) => `${name}: ${[...said].join(' and ')}`).join('; ') || 'no page was read'}.`, '',
     '| Reading the screen 20 times | middle ms | fastest ms | slowest ms | things read |', '|---|---|---|---|---|',

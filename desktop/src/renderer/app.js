@@ -92,9 +92,11 @@ function renderAskBox() {
   const parts = [];
   if (!state.open) {
     if (state.ask) parts.push(question());
-    if (state.listening || state.writing || state.voiceNote) parts.push(heardBox());
-    if (!state.ask && !state.busy && state.answer) parts.push(answerBox());
-    if (!state.ask && state.timers.length) parts.push(timerList());
+    safely('under the pill', () => {
+      if (state.listening || state.writing || state.voiceNote) parts.push(heardBox());
+      if (!state.ask && !state.busy && state.answer) parts.push(answerBox());
+      if (!state.ask && state.timers.length) parts.push(timerList());
+    });
   }
   box.replaceChildren(...parts);
   if (state.open) return;
@@ -422,7 +424,7 @@ function showPage(page) {
   note('page', page);
   state.connecting = state.removing = state.picking = null;
   if (page === 'chat') buildChat(); else buildSettings();
-  renderChats();
+  safely('chat list', renderChats);
 }
 
 // ---------- Chat ----------
@@ -510,9 +512,15 @@ function renderHead() {
   head.replaceChildren(h('span', {}, filled ? titleOf(state.chat) : ''));
 }
 
+/** Whatever goes wrong while it is drawn, a waiting question is looked for afterwards. */
 function renderTranscript(toBottom = false) {
   if (state.page !== 'chat' || !state.open) return;
-  renderHead();
+  safely('transcript', () => drawTranscript(toBottom));
+  checkAsk();
+}
+
+function drawTranscript(toBottom) {
+  safely('title', renderHead);
   const messages = messagesOf(state.chat);
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   const at = scroller.scrollTop;
@@ -523,17 +531,17 @@ function renderTranscript(toBottom = false) {
   }
   const rows = [];
   let last = 0;
-  messages.forEach((m, i) => {
+  messages.forEach((m, i) => safely('message', () => {
     const sent = m.sent ? new Date(m.sent).getTime() : 0;
     if (sent && sent - last > 20 * 60000) rows.push(h('div', { class: 'when' }, h('span', {}, when(sent))));
     last = sent || last;
     if (fromUser(m)) rows.push(h('div', { class: 'said' }, textOf(m)));
     else rows.push(reply(m, mine && i === messages.length - 1));
-  });
+  }, () => rows.push(problem('This message can’t be shown.', false, true))));
   // Steps of a reply that has no words yet.
   const lastMessage = messages[messages.length - 1];
   if (mine && (!lastMessage || fromUser(lastMessage))) {
-    if (state.steps.length) rows.push(steps(state.steps));
+    if (state.steps.length) safely('steps', () => rows.push(steps(state.steps)));
     if (!state.ask && !state.steps.some((s) => s.state === 'running')) rows.push(h('div', { class: 'thinking' }, 'Thinking…'));
   }
   footer = h('div', { class: 'footer' });
@@ -543,7 +551,6 @@ function renderTranscript(toBottom = false) {
   else if (state.error) footer.append(problem(state.error, false));
   scroller.replaceChildren(h('div', { class: 'column' }, rows, footer));
   scroller.scrollTop = toBottom || atBottom ? scroller.scrollHeight : at;
-  checkAsk();
 }
 
 const problem = (text, settings, calm = settings) => h('div', { class: `problem${calm ? ' calm' : ''}` }, h('span', {}, text),
@@ -956,9 +963,9 @@ async function loadKeys() {
 // ---------- Opening, closing and what arrives ----------
 
 function renderAll() {
-  renderPill();
-  renderAskBox();
-  if (state.page === 'chat') { renderTranscript(); renderSend(); } else renderSettingsAsk();
+  safely('pill', renderPill);
+  safely('under the pill', renderAskBox);
+  if (state.page === 'chat') { renderTranscript(); safely('send button', renderSend); } else safely('question in Settings', renderSettingsAsk);
   checkAsk();
 }
 
@@ -971,6 +978,14 @@ function renderSettingsAsk() { if (state.page === 'settings') settingsAsk?.repla
 // What happened last, with times, for the test's log. Only names, never what a question or a chat says.
 const past = [];
 function note(what, more = '') { past.push(`${Math.round(performance.now())} ${what}${more === '' ? '' : ` ${more}`}`); if (past.length > 20) past.shift(); }
+/** Draws one part. A fault in it is written down and takes nothing else away, least of all a waiting question. */
+function safely(where, draw, otherwise) {
+  try { return draw(); } catch (error) {
+    note('failed', `${where}: ${error?.name || 'error'}`);
+    console.error(`Drawing the ${where} failed:`, error);
+    return otherwise?.();
+  }
+}
 /** Counts what changes the question, so that a late answer about it is not taken for news. */
 let asks = 0;
 const TURN = 1500; // opening and closing take less, and the question may be out of sight for that long
@@ -984,15 +999,22 @@ const askBoxes = () => [...document.querySelectorAll('.question')].filter((el) =
 function checkAsk() {
   if (mending) return;
   clearTimeout(askTimer);
-  if (!state.ask) { state.askHidden = false; return; }
+  if (!state.ask) {
+    state.askHidden = false;
+    for (const el of askBoxes()) el.remove(); // an answered one that a fault left standing
+    return;
+  }
   let boxes = askBoxes(), seen = boxes.filter(inSight).length;
   const wait = turning ? turning + TURN - performance.now() : 0;
   if (wait <= 0 && (boxes.length !== 1 || seen !== 1)) {
     note('mend', `${boxes.length} boxes, ${seen} seen, window ${win.hidden ? 'hidden' : win.className || 'shown'}, bubble ${closed.className || 'shown'}`);
     state.askHidden = true;
     mending = true;
-    try { mend(); } catch (error) { console.error(error); } finally { mending = false; }
-    boxes = askBoxes();
+    try {
+      safely('window again', mend);
+      boxes = askBoxes();
+      if (boxes.length !== 1 || !inSight(boxes[0])) { safely('question alone', askAlone); boxes = askBoxes(); }
+    } finally { mending = false; }
     seen = boxes.filter(inSight).length;
   }
   if (!seen) state.askHidden = true;
@@ -1016,6 +1038,15 @@ function mend() {
   if (state.open && state.page === 'chat') renderTranscript(true);
 }
 
+/** The question and nothing else, when the place it belongs to can't be drawn. */
+function askAlone() {
+  note('question alone');
+  for (const el of askBoxes()) el.remove();
+  if (!state.open) return $('ask-box').replaceChildren(question());
+  const place = state.page === 'chat' && scroller?.isConnected ? scroller : main;
+  place.replaceChildren(h('div', { class: 'column' }, h('div', { class: 'footer' }, question())));
+}
+
 /** Asks the main program which question is open, so that a lost message can't leave Bubble waiting. */
 async function askAgain() {
   if (still || !api.asked) return;
@@ -1030,7 +1061,7 @@ function showAsk(ask) {
   asks++;
   state.ask = ask || null;
   state.askShown = performance.now();
-  if (state.open && state.ask && state.page !== 'chat') showPage('chat');
+  if (state.open && state.ask && state.page !== 'chat') safely('chat page', () => showPage('chat'));
   renderAll();
   if (state.page === 'chat') renderTranscript(true);
 }
@@ -1076,7 +1107,12 @@ async function setOpen({ open, round: theirs, spot }) {
   note(open ? 'open' : 'close', mine);
   try {
     await (open ? opening : closing)(spot, () => api.ready(theirs), () => mine === round);
-  } catch (error) { note('failed', String(error?.name || '')); throw error; } finally {
+  } catch (error) {
+    note('failed', `${open ? 'opening' : 'closing'}: ${error?.name || 'error'}`);
+    // Not left half open: the window shows as it should be, only without the motion.
+    if (mine === round) { safely('window again', mend); api.ready(theirs); }
+    throw error; // so that it is reported as well
+  } finally {
     if (mine === round) {
       note(open ? 'opened' : 'closed', mine);
       turning = 0;
