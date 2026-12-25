@@ -623,7 +623,7 @@ test('the log says why a yes was lost, how often in a row, and no word of the pa
   for (const [i, words] of ['Buy car', 'Buy lamp'].entries()) await meanwhile(hands, { ...press, id: `l${i}` }, (s) => { s.drawn = words; });
   const yes = log.filter((l) => l.part === 'yes');
   assert.strictEqual(yes.length, 2); assert.match(yes[0].how, /another text on it/); assert.doesNotMatch(yes[0].when, /in a row/); assert.match(yes[1].when, /lost 2 times in a row/);
-  assert.ok(log.some((l) => l.part === 'identity')); assert.doesNotMatch(JSON.stringify(log), /phone|car|lamp/i);
+  assert.ok(log.some((l) => l.part === 'identity')); assert.ok(log.some((l) => l.part === 'reading' && /^\d+ ms$/.test(l.how))); assert.doesNotMatch(JSON.stringify(log), /phone|car|lamp/i);
 });
 test('Linux: Bubble’s big window moves away before the question, once, and only when it lies there', async () => {
   const mine = Object.assign(new Error('my own'), { covered: true, own: true });
@@ -665,6 +665,22 @@ test('the picture or the words inside a button count as the button', async () =>
   assert.strictEqual((await go(n, ways.place)).v.pays, true);
   const m = shop({}, {}, ''); m.s.elements = [el(1, 'Three photos', { role: 'Text', x: 600, y: 50 }), el(2, 'Buy now', { role: 'link' }), inner('Button', 'Details')];
   assert.ok(!(await go(m, ways.place)).v.pays);
+});
+test('a price written in pieces is a price, beside the button and above it', async () => {
+  const pieces = (labels, y) => labels.map((l, i) => el(60 + i, l, { role: 'Text', x: (y > 200 ? 300 : 110) + i * 13, y: y + (i > 1 ? -2 : 0), w: 12, h: i > 1 ? 10 : 20 }));
+  for (const y of [210, 150]) for (const [then, now, ok] of [
+    [['$', '5'], ['$', '50'], false], [['$', '5', '99'], ['$', '5', '49'], false], [['5', '€'], ['50', '€'], false], [['$', '5'], ['€', '5'], false], [['EUR', '5'], ['EUR', '6'], false],
+    [['$5', '99'], ['$5', '10'], false], [['$', '5'], ['$', '5'], true], [['3', '5'], ['4', '7'], true],
+  ]) for (const [way, c] of Object.entries(twice)) {
+    const t = shop({}, {}, ''); ids(t); Object.assign(t.s.elements[1], { label: 'Buy now', focused: way.includes('key') || way.includes('typing') });
+    t.s.elements.push(...pieces(then, y));
+    const { out } = await meanwhile(t, c, (s) => { s.elements.splice(-then.length, then.length, ...pieces(now, y)); });
+    assert.strictEqual(!out.isError, ok, `${then.join(' ')} → ${now.join(' ')}, ${y}, ${way}: ${out.text}`); assert.strictEqual(acts(t.log).length, ok ? 1 : 0);
+  }
+  // Far apart, or on another line, they don't belong together: people looking, and a price elsewhere.
+  const far = shop({}, {}, ''); ids(far); far.s.elements[1].label = 'Buy now';
+  far.s.elements.push(el(60, '3', { role: 'Text', x: 300, y: 210, w: 10, h: 20 }), el(61, '$ 5', { role: 'Text', x: 500, y: 210, w: 20, h: 20 }));
+  assert.ok(!(await meanwhile(far, press, (s) => { s.elements.at(-2).label = '4'; })).out.isError);
 });
 test('one yes, one press that may cost money: keys and typing', async () => {
   // Enter on one button, Tab, Enter on another.

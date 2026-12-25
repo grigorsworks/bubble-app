@@ -278,7 +278,9 @@ function createHands(makeBackend, { log = null, aside = null } = {}) {
       const onAbort = () => backend?.stop();
       signal?.addEventListener('abort', onAbort, { once: true });
       try {
+        const from = Date.now();
         let snap = await read(), blind = false, moved = false;
+        note({ part: 'reading', how: `${Date.now() - from} ms`, when: `once more before the question, ${snap.elements.length} things` });
         if (!sameWindow(before, snap)) return;
         // What changes by itself, such as a line of news beside the button, is seen by looking twice.
         const old = numbered(before, call);

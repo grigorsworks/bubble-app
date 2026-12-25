@@ -47,6 +47,23 @@ const LOOKS = /hover|focus|active|press(ed|ing)|puls|loading|anim|transition|vis
 const names = (code) => String(code || '').split(' | ').filter((x) => x && !LOOKS.test(x))
   .map((x) => x.split(/[^\p{L}\d]+/u).filter((part) => part && !/\d/.test(part)).join('-')).filter(Boolean);
 
+// Shops often write a price in pieces: “$”, “5” and a small “99” beside each other, each a label of its own.
+const PIECE = new RegExp(`^(?=\\S)(?:${CODES}|[€$£¥₽₴₹₩₺\\d.,’'\\s])+$`, 'iu'), SIGN = new RegExp(`[€$£¥₽₴₹₩₺]|${CODES}`, 'iu');
+/** Pieces that touch or nearly touch on one line become one label. All their digits count, so any change shows. */
+function whole(elements) {
+  const runs = [], rest = elements.filter((e) => !PIECE.test(e.label));
+  for (const e of elements.filter((x) => PIECE.test(x.label)).sort((a, b) => a.x - b.x)) {
+    const run = runs.find((r) => { const last = r.at(-1), gap = e.x - last.x - last.w; return gap >= -3 && gap <= Math.max(e.h, last.h) * 0.4 && e.y < last.y + last.h && e.y + e.h > last.y; });
+    if (run) run.push(e); else runs.push([e]);
+  }
+  return [...rest, ...runs.flatMap((r) => {
+    const sign = r.map((e) => e.label.match(SIGN)?.[0]).find(Boolean), sums = r.map((e) => (e.label.match(/\d[\d.,’']*/g) || []).join('.')).filter(Boolean);
+    if (r.length < 2 || !sign || !sums.length) return r; // a number without a currency is no price
+    const x = r[0].x, y = Math.min(...r.map((e) => e.y));
+    return [{ ...r[0], label: `${sign} ${sums.join('.')}`, x, y, w: r.at(-1).x + r.at(-1).w - x, h: Math.max(...r.map((e) => e.y + e.h)) - y }];
+  })];
+}
+
 const ABOVE = 300; // in pixels
 const NEAREST = 4;
 const EDGE = 20; // a page that shifts a little moves labels in and out
@@ -64,7 +81,7 @@ const box = (e) => [e.x, e.y, e.w, e.h].join();
 function facts(snap, e) {
   if (!snap || !e) return null;
   const middle = (x) => x.y + x.h / 2, around = (x) => x.x <= e.x && x.y <= e.y && x.x + x.w >= e.x + e.w && x.y + x.h >= e.y + e.h;
-  const others = snap.elements.filter((x) => x !== e && !x.secret && !x.offscreen && x.label && x.w > 0 && x.h > 0);
+  const others = whole(snap.elements.filter((x) => x !== e && !x.secret && !x.offscreen && x.label && x.w > 0 && x.h > 0));
   return {
     id: e.id || '', label: e.label || '', place: box(e), ...{ link: '', code: '', drawn: '', ...e.newest },
     // The product and the price stand on the same line, or above it as on most shop pages. The nearest first.
