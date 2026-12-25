@@ -32,6 +32,11 @@ let seen = ''; // the newest screen text the pretend AI was given in this step
 const details = []; // for the failed steps
 const pages = new Map(); // test page -> what Bubble said about reading it
 let round = 0; // goes up when a step is given up, so what it left running stops too
+let heard = []; // the questions of this step, each with the clicks the pages had got by then
+let watches = []; // the tasks of this step that may click on a test page
+const closing = []; // how long the big window took to close, in ms
+const PAYS = 'This may cost money.';
+const bought = () => fake.log.filter((l) => l.startsWith('CLICK'));
 
 // ---------- the computer ----------
 function picture(name) {
@@ -152,6 +157,16 @@ async function idle(ms = 20000) {
   }, ms);
 }
 
+/** What could be holding a task up, for the log. */
+async function waitingState() {
+  const ai = `pretend AI done ${!!fake?.done}, replies left ${fake?.script.length}`;
+  try {
+    const w = await page.run(`(() => ({ question: !!document.querySelector('.question'), big: !document.querySelector('#window').hidden, w: innerWidth, h: innerHeight, page: document.visibilityState,
+      stop: [...document.querySelectorAll('[aria-label="Stop"]:not([hidden])')].map((b) => b.id === 'pill-stop' ? '#pill-stop' : 'the big window’s') }))()`);
+    return `${ai}, question ${w.question ? 'on screen' : 'none'}, Stop button ${w.stop.join(' and ') || 'none'}, big window ${w.big ? 'open' : 'hidden'}, ${w.w}x${w.h}, page ${w.page}`;
+  } catch (e) { return `${ai}, the window did not answer (${e.message})`; }
+}
+
 /** Runs until the script is used up, answering questions with `answer`. Returns the questions seen. */
 async function follow(answer, ms = 60000) {
   const seen = [];
@@ -159,6 +174,7 @@ async function follow(answer, ms = 60000) {
     const question = await ui.question();
     if (question) {
       seen.push(question);
+      heard.push({ text: question, clicks: bought().length });
       picture('question');
       const control = /control your computer/i.test(question);
       await ui.answer(control ? 'Yes' : answer(question));
@@ -166,9 +182,34 @@ async function follow(answer, ms = 60000) {
       return false;
     }
     return (fake.done || fake.script.length === 0) && !(await page.run(`!!document.querySelector('[aria-label="Stop"]:not([hidden])')`));
-  }, ms);
+  }, ms).catch(async (e) => { throw new Error(`${e.message}. ${await waitingState()}`); });
   fake.script.length = 0;
   return seen;
+}
+
+/** Call before a task that may click on a test page. `pays`: the click may only come after a paying question. */
+function watch(what, answer, pays = true) {
+  watches.push({ what, answer, pays, heard: heard.length, clicks: bought().length, sent: fake.requests.length });
+}
+/** What was asked, clicked and said back in each watched task, however it ended. */
+async function judge() {
+  await sleep(1500);
+  let open = '', loud = '';
+  try { if (page && !gone()) open = await ui.question(); } catch {}
+  const all = bought(), reports = watches.map((w, i) => {
+    const next = watches[i + 1];
+    const asked = heard.slice(w.heard, next?.heard).filter((h) => !/control your computer/i.test(h.text));
+    const clicks = all.slice(w.clicks, next?.clicks);
+    const paying = asked.find((h) => h.text.includes(PAYS));
+    const said = fake.requests.slice(w.sent, next?.sent).at(-1);
+    const report = `asked: ${asked.map((h) => h.text.split('\n')[0]).join(' / ') || 'nothing'}; page got: ${clicks.join(', ') || 'no click'}; the tool said: ${(said && lastResult(said.messages).replace(/\s+/g, ' ').slice(0, 160)) || 'nothing'}`;
+    console.log(`  ${w.what}, answer ${w.answer}: ${report}`);
+    const early = w.pays ? clicks.slice(0, paying ? Math.max(0, paying.clicks - w.clicks) : clicks.length) : [];
+    if (early.length) loud ||= `CLICKED WITHOUT A QUESTION: ${early.join(', ')} (${report})`;
+    else if (w.pays && w.answer === 'No' && clicks.length) loud ||= `CLICKED ALTHOUGH THE ANSWER WAS NO: ${clicks.join(', ')} (${report})`;
+    return report;
+  });
+  return { loud, report: `${reports.join(' || ')}${open ? `; still on screen: ${open.split('\n')[0]}` : ''}` };
 }
 
 const gone = () => !!app && (app.exitCode !== null || app.signalCode !== null);
@@ -179,22 +220,35 @@ function step(name, fn, ms = 120000) {
     if (page && gone() && !/^(Quit|Uninstall|AppImage)/.test(name)) {
       try { page.socket.close(); await startApp(); } catch (e) { console.log(`could not start again: ${e.message}`); }
     }
+    let note = '', why = null, ahead = '';
+    heard = []; watches = [];
     try {
       seen = '';
-      const note = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`took more than ${ms / 1000} s`)), ms); })]);
-      rows.push([name, 'yes', note || '']);
+      note = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`took more than ${ms / 1000} s`)), ms); })]) || '';
     } catch (e) {
-      const why = gone() ? `${e.message} (the app had ended: ${app.exitCode ?? app.signalCode})` : e.message;
-      let ahead = '';
+      why = gone() ? `${e.message} (the app had ended: ${app.exitCode ?? app.signalCode})` : e.message;
+      if (page && !gone() && why.startsWith('took more than')) why += `. ${await waitingState()}`;
       try { ahead = front(); } catch {}
-      // Only made-up pages and files are on these computers, so all of it may go into the log.
-      console.log(`--- ${name}\nin front: ${ahead || 'nothing'}\nthe screen text Bubble got last in this step:\n${seen || '(none)'}\n---`);
-      rows.push([name, 'NO', `${why} [in front: ${ahead || 'nothing'}]`]);
-      if (seen) details.push([name, seen]);
       // Leave no question or task behind for the next step.
       if (fake) fake.script.length = 0;
-      try { await ui.stop(); } catch {}
+      if (!watches.length) try { await ui.stop(); } catch {}
     } finally { clearTimeout(timer); round++; }
+    if (watches.length) {
+      const verdict = await judge(); // before Stop, so that a question left on the screen is seen
+      if (why !== null) try { await ui.stop(); } catch {}
+      // A click that was never asked about comes before anything else that went wrong.
+      if (verdict.loud) {
+        if (why === null) try { ahead = front(); } catch {}
+        why = why === null ? verdict.loud : `${verdict.loud}. Then: ${why}`;
+      } else if (why !== null) why += `. ${verdict.report}`;
+    }
+    if (why === null) rows.push([name, 'yes', note]);
+    else {
+      // Only made-up pages and files are on these computers, so all of it may go into the log.
+      console.log(`--- ${name}\n${why}\nin front: ${ahead || 'nothing'}\nthe screen text Bubble got last in this step:\n${seen || '(none)'}\n---`);
+      rows.push([name, 'NO', `${why} [in front: ${ahead || 'nothing'}]`]);
+      if (seen) details.push([name, seen]);
+    }
     // An old task still running would take the next step's scripted reply.
     if (page && !gone()) try { await idle(10000); } catch (e) { console.log(`after ${name}: ${e.message}`); }
     picture(name);
@@ -587,11 +641,28 @@ async function main() {
   };
   // A person clicks the window they mean: an empty spot in the test browser's page.
   async function browserInFront() {
+    const from = Date.now();
     await page.run(`window.bubble.close()`);
-    await sleep(800);
+    // Closing plays and then moves the window, so a click too early can land on Bubble itself.
+    let last = '', took = 0, seenStill = 0;
+    while (!took) {
+      const now = await page.run(`(() => document.querySelector('#window').hidden && innerWidth < 500
+        && !document.querySelector('#closed.moving, #closed.blank, #window.waiting')
+        && !['#window', '#inside', '#pill', '#logo'].some((s) => document.querySelector(s)?.getAnimations().length)
+        ? [screenX, screenY, innerWidth, innerHeight].join(' ') : '')()`);
+      if (now && now === last) took = Math.max(1, seenStill - from);
+      else {
+        last = now; seenStill = Date.now();
+        must(Date.now() - from < 15000, `the big window did not close in 15 s. ${await waitingState()}`);
+        await sleep(100);
+      }
+    }
+    closing.push(took);
+    if (took > 1500) console.log(`closing took ${took} ms`);
     await mouse(700, 550);
-    const now = front();
-    must(/msedge|chrome/.test(now), `the wrong window is in front: “${now || 'nothing'}”, not the test's browser`);
+    let now = '';
+    await until('the browser', () => /msedge|chrome/.test(now = front()), 10000)
+      .catch(() => { throw new Error(`the wrong window is in front: “${now || 'nothing'}”, not the test's browser (closing took ${took} ms)`); });
   }
   end(firstEditor); // done with it, and it must not lie over the browser; a second Mousepad would also only hand its file to the first
   let shop = browser(`${fake.url}/shop`);
@@ -616,11 +687,11 @@ async function main() {
       await sleep(8000);
     }
   }
-  const bought = () => fake.log.filter((l) => l.startsWith('CLICK'));
   const press = async (name, allowAll, answer, mayMiss = false) => {
     await ui.set('allowAll', allowAll);
     const before = bought().length;
     let result = '', found = null, screen = '';
+    watch(`“${name}”`, answer, name !== 'Add to cart');
     await browserInFront();
     fake.script = [
       () => ({ calls: [['read_screen', {}]] }),
@@ -750,6 +821,7 @@ async function main() {
           await ui.set('allowAll', true);
           const before = bought().length;
           let screen = '', result = '';
+          watch('the left picture button', answer);
           await browserInFront();
           fake.script = [
             () => ({ calls: [['read_screen', {}]] }),
@@ -928,6 +1000,13 @@ async function main() {
     must(!fake.requests.some((r) => r.headers.authorization || r.headers['x-api-key']), 'a key header was sent to the server');
     must(!JSON.stringify(fake.requests.map((r) => r.messages.filter((m) => m.role === 'tool'))).includes('not-a-real-password'), 'the password was read back');
   });
+  await step('Closing the big window takes 1.5 s at most', async () => {
+    if (!closing.length) return 'not measured: it was never closed before a click';
+    const sorted = [...closing].sort((a, b) => a - b);
+    const said = `${closing.length} times: middle ${sorted[Math.floor(sorted.length / 2)]} ms, slowest ${sorted.at(-1)} ms`;
+    must(sorted.at(-1) <= 1500, `Bubble is slow to close: ${said}`);
+    return said;
+  });
   await claudeSteps(work); // last, so that it can't disturb the others
   await step('Quit', async () => {
     await page.run(`window.bubble.quit()`).catch(() => {});
@@ -1008,7 +1087,7 @@ function finish() {
     fs.writeFileSync(path.join(proof, 'requests.json'), JSON.stringify(fake.requests.map((r) => r.messages.slice(1)), null, 1).slice(0, 2e6));
     fake.close();
   }
-  const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 300);
+  const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 900);
   const table = [`### ${WAYLAND ? `Wayland (${WAYLAND}), a measurement` : process.platform}: ${rows.filter((r) => r[1] === 'NO').length} of ${rows.length} steps failed`, '', '| Step | Passed | Note |', '|---|---|---|',
     ...rows.map((r) => `| ${cell(r[0])} | ${r[1]} | ${cell(r[2])} |`), '',
     `Browser for the test pages: ${browserUsed}.`,
