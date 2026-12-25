@@ -1,5 +1,5 @@
 // Bubble for Windows and Linux: the window, and the wires between it and the other parts.
-const { app, BrowserWindow, ipcMain, screen, nativeTheme, shell, session, globalShortcut, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, nativeTheme, shell, session, globalShortcut, clipboard, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -8,6 +8,7 @@ const { fileURLToPath } = require('url');
 const files = require('./brain/files');
 const { Fold } = require('./fold');
 const { shrink } = require('./front');
+const sandbox = require('./sandbox');
 
 // Linux: Wayland lets no app place its own window, so Bubble runs through XWayland.
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
@@ -481,7 +482,9 @@ function guardPermissions() {
 
 // MARK: Start
 
-if (!app.requestSingleInstanceLock()) app.quit();
+const unsafe = sandbox.refusal({ hasSwitch: (name) => app.commandLine.hasSwitch(name) });
+if (unsafe) sandbox.refuse(unsafe, { app, dialog }).catch(() => {});
+else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', openWindow);
   app.whenReady().then(() => {
