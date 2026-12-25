@@ -713,7 +713,12 @@ function appearancePage() {
     hint('System follows the light or dark choice of your computer.'));
 }
 
+let askedWindows = false;
 function permissionsPage() {
+  if (state.settings.platform === 'win32' && !askedWindows) {
+    askedWindows = true;
+    api.lacks().then((s) => { state.settings = s; if (s.lacks?.length && state.page === 'settings' && state.settingsPage === 'permissions') buildSettings(); }).catch(() => {});
+  }
   const lacks = state.settings.lacks || [];
   const text = state.settings.platform === 'linux' ? [
     ...(state.settings.cannot ? [state.settings.cannot] : []),
@@ -726,6 +731,7 @@ function permissionsPage() {
   ] : state.settings.platform === 'win32' ? [
     'You don’t need to turn anything on. Windows lets Bubble read the screen, click and type.',
     'Windows does not let it control apps that run as administrator.',
+    ...lacks,
   ] : ['This is a development run on a Mac. The screen and the clicks are made up.'];
   return group('What Bubble needs',
     text.map((t) => h('div', {}, t)),

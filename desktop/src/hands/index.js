@@ -242,7 +242,7 @@ function createHands(makeBackend, { log = null } = {}) {
       else if (call.name === 'click') found = (places(a.at) || []).map((p) => spotOf(before, p));
       else if (call.name === 'press_keys' && (risk.parseKeys(a.keys) || []).some(presses)) found = [focusOf(before)];
       else if (call.name === 'type_text' && !given(a.element) && /\s/.test(String(a.text || ''))) found = [focusOf(before)];
-      found = [...new Set(found)].filter((e) => applies(before, e)).slice(0, 4);
+      found = [...new Set(found)].filter((e) => applies(before, e));
       if (!found.length || !(be().about || be().drawnOn)) return;
       const onAbort = () => backend?.stop();
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -253,7 +253,8 @@ function createHands(makeBackend, { log = null } = {}) {
           if (over()) return;
           const far = (e) => Math.hypot(e.x - old.x, e.y - old.y);
           const e = snap.elements.filter((x) => like(x, old) && far(x) <= 40).sort((x, y) => far(x) - far(y))[0];
-          if (e) await clues.study(be(), snap, e, { same: { snap: before, e: old }, when: 'before the question' });
+          if (e) await clues.study(be(), snap, e, { same: { snap: before, e: old }, when: 'before the question', early: true });
+          if (e && clues.unread(snap, e)) return; // the first one that couldn't be read is asked about
         }
       } finally { signal?.removeEventListener('abort', onAbort); }
     }).catch(() => {}); // the look right before the press decides
@@ -334,9 +335,11 @@ function createHands(makeBackend, { log = null } = {}) {
       if (rule.risk === 'never') throw new Halt(`Not done, Bubble never does this: ${rule.why}`);
       const needsOk = rule.risk === 'ask' || (rule.risk === 'minor' && !ACTING.has(call.name));
       if (!needsOk) return;
-      if (!approved) throw new Halt('Not done: on the screen as it is now this needs the user’s OK. Call it again and Bubble will ask.');
+      if (!approved) throw new Halt(`Not done: on the screen as it is now this needs the user’s OK. ${later ? 'Press that key on its own' : 'Call it again'} and Bubble will ask.`);
       const changed = new Halt('Not done: the screen changed after the user agreed. Read the screen and ask again.');
-      if (rule.risk === 'ask' && !(rule.kinds || [rule.kind]).every((k) => approved.kinds.includes(k))) throw changed;
+      if (rule.risk === 'ask' && !(rule.kinds || [rule.kind]).every((k) => approved.kinds.includes(k))) {
+        throw later ? new Halt('Not done: what has the keyboard now needs its own OK. Press that key on its own and Bubble will ask.') : changed;
+      }
       const agreed = index == null ? approved.target : Array.isArray(approved.target) ? approved.target[index] : null;
       if (!later && agreed !== target) throw changed;
     };
@@ -692,6 +695,7 @@ function withWords(linux, read = () => require('./ocr.js')) {
     },
     async press(n) { return words.has(Number(n)) ? false : linux.press(n); },
     /** The words in the picture of one button. Only that part is read. */
+    takesScreen: true,
     async drawnOn(part, info = {}) {
       if (!last || !last.frame || !last.frame.w) throw new Error('This window does not say where it is.');
       const box = { x: part.x - last.frame.x, y: part.y - last.frame.y, w: part.w, h: part.h };
@@ -702,26 +706,29 @@ function withWords(linux, read = () => require('./ocr.js')) {
       const found = await read().words(got.png, scale ? { left: Math.max(0, Math.round(box.x * scale)), top: Math.max(0, Math.round(box.y * scale)), width: Math.round(box.w * scale), height: Math.round(box.h * scale) } : undefined, info);
       const sure = found.filter((w) => w.confidence >= 40);
       Object.assign(info, { seen: found.length, sure: sure.length });
-      return [...new Set(sure.map((w) => w.line || w.text))].join('\n');
+      const text = (some) => [...new Set(some.map((w) => w.line || w.text))].join('\n');
+      // Faint words count only when they point to paying: every icon looks a little like letters.
+      const pays = (drawn) => risk.pointsToPaying(risk.element({ ...part, role: 'button', label: '', drawn }, { name: last.app, exe: last.exe }), scene(last));
+      return !pays(text(sure)) && pays(text(found)) ? text(found) : text(sure);
     },
   };
 }
 
 /** main.js sets this: it keeps Bubble's own window out of the mouse's way while `work` runs. */
 let makeWay = (work) => work();
-/** main.js sets this too: whether Bubble's own open window lies over a place on the screen. */
+/** main.js sets this too: whether one of Bubble's own windows lies over a place on the screen. */
 let liesOver = () => false;
 /** Only for the test on GitHub's computers, which names a file for it: one line for each closer look. No words of a page. */
 const lookLog = process.env.BUBBLE_LOOK_LOG ? (l) => {
   const was = l.ago === undefined ? '' : `not looked again, ${l.ago} ms after the last time: `;
   const facts = [l.ms !== undefined && `${l.ms} ms`, l.waited !== undefined && `${l.waited} ms in line`, l.seen !== undefined && `${l.seen} words seen, ${l.sure} sure`,
-    l.late && 'came too late for the press', l.part_only && 'only a part of it', l.own && 'Bubble’s own window lay over it', l.when].filter(Boolean);
+    l.late && 'came too late for the press', l.again && 'second try', l.own && 'Bubble’s own window lay over it', l.when].filter(Boolean);
   try { require('fs').appendFileSync(process.env.BUBBLE_LOOK_LOG, `LOOK ${l.part}: ${was}${l.how || 'none yet'} (${facts.join(', ')})\n`); } catch { /* it stays without */ }
 } : null;
 const outOfTheWay = (b) => ({ ...b, clickAt: (...a) => makeWay(() => b.clickAt(...a)), scroll: (...a) => makeWay(() => b.scroll(...a)) });
 
-/** What this computer lacks, in plain words. Only Linux needs anything. */
-const missing = async () => (process.platform === 'linux' ? require('./linux.js').missing() : []);
+/** What this computer lacks, in plain words. */
+const missing = async () => (process.platform === 'linux' ? require('./linux.js').missing() : process.platform === 'win32' ? require('./win.js').missing() : []);
 
 /** What this session doesn't allow at all, such as clicking on Wayland: { off: tool names, note }. */
 const limits = async () => (process.platform === 'linux' ? require('./linux.js').limits() : { off: [], note: '' });
@@ -733,6 +740,7 @@ function platformBackend() {
   if (process.platform === 'win32') return outOfTheWay(require('./win.js'));
   if (process.platform === 'linux') {
     const linux = require('./linux.js');
+    require('./ocr.js').warm(); // so that the first button isn't read too slowly
     // Its scroll counts notches of the wheel, not pages.
     return outOfTheWay({ ...linux, ...withWords(linux), scroll: (way, pages) => linux.scroll(way, Math.max(1, Math.round(pages * 5))) });
   }

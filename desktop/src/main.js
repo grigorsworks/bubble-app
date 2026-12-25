@@ -139,9 +139,12 @@ function connectParts() {
 
   hands.setMakeWay?.(letThrough);
   hands.setLiesOver?.((place) => {
-    if (!isOpen || !win || win.isDestroyed()) return false;
-    const own = win.getBounds();
-    return place.x < own.x + own.width && place.x + place.w > own.x && place.y < own.y + own.height && place.y + place.h > own.y;
+    // The big window, the small one with a question under it, and the notes.
+    return BrowserWindow.getAllWindows().some((one) => {
+      if (one.isDestroyed() || !one.isVisible()) return false;
+      const own = one.getBounds();
+      return place.x < own.x + own.width && place.x + place.w > own.x && place.y < own.y + own.height && place.y + place.h > own.y;
+    });
   });
   const run = hands.run;
   hands = { ...hands, run: async (call, signal) => { if (hands.ACTING?.has(call.name)) await stepAside(); return run(call, signal); } };
@@ -514,7 +517,7 @@ else {
     for (const [key, value] of Object.entries(saved || {})) if (Object.hasOwn(checks, key) && checks[key](value)) settings[key] = value;
     nativeTheme.themeSource = argument('theme') || settings.theme;
     connectParts();
-    findLacks();
+    if (process.platform === 'linux') findLacks(); // Windows is asked when Permissions opens
     register();
     createWindow();
     if (!shot) globalShortcut.register(SHORTCUT, () => (isOpen ? closeWindow() : openWindow()));

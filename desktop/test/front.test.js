@@ -60,6 +60,15 @@ ${[...lines, '0x50 (has no name): ()  310x230+5+0  +5+0', '0x40 (has no name): (
     // Not fine: a chat over a corner of it, or a list that can't be read whole. Nothing is taken then.
     cover('0x73 "Chat with +5 friends": ("a" "A")  100x100+250+150  +250+150');
     await assert.rejects(linux.capture(), /Something lies over/);
+    // One button of it: only what lies over the button matters. The whole window is not taken for it, only a cut-out part.
+    assert.equal(said(), '');
+    await assert.rejects(linux.capture({ x: 245, y: 140, w: 40, h: 20 }), (e) => e.covered === true); // right under the chat
+    await assert.rejects(linux.capture({ x: 20, y: 20, w: 40, h: 20 }), (e) => !e.covered);
+    assert.equal(said(), ''); // scrot can only take all of it
+    script('import', `echo "import $*" >> "${log}"; for f; do :; done; printf '\\211PNG\\r\\n\\032\\n' > "$f"`);
+    assert.equal((await linux.capture({ x: 20, y: 20, w: 40, h: 20 })).whole, false);
+    assert.match(said(), /^import -window 5 -crop 40x20\+20\+20 .*\n$/);
+    fs.rmSync(path.join(dir, 'import'));
     cover('0x72 "two\nlines": ()  100x100+400+0  +400+0', '0x74 "odd');
     await assert.rejects(linux.capture(), /Something lies over/);
     assert.equal(said(), '');

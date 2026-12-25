@@ -452,6 +452,18 @@ function step(name, fn, ms = 120000) {
   })();
 }
 
+/** What a real AI does: clicks, and once more when Bubble says that it has to be asked first. */
+const clickAndSay = (at, got) => {
+  const click = { calls: [['click', { at }]] };
+  let tries = 1;
+  const after = (m) => {
+    got(lastResult(m));
+    if (tries < 2 && /Bubble will ask\./.test(lastResult(m))) { tries++; console.log('  told to call it again'); fake.script.unshift(after); return click; }
+    return { text: 'OK.' };
+  };
+  return [click, after];
+};
+
 /** One line for each closer look at something without a name, which Bubble writes when this file is named to it. */
 const looks = path.join(proof, 'looks.log');
 let looksRead = 0;
@@ -465,8 +477,8 @@ function newLooks() {
 function lookSums() {
   const sums = {};
   for (const l of fs.existsSync(looks) ? fs.readFileSync(looks, 'utf8').split('\n').filter(Boolean) : []) {
-    const m = l.match(/^LOOK (\w+): (not looked again)?.*?(words|nothing|time|error|no tool|secret|size|none yet) \(/);
-    if (m) { const k = `${m[1]} ${m[2] ? 'not looked again, last time ' : ''}${m[3]}${/lay over it/.test(l) ? ' with Bubble’s window over it' : ''}`; sums[k] = (sums[k] || 0) + 1; }
+    const m = l.match(/^LOOK (\w+): (not looked again)?.*?(words|nothing|time|error|covered|part|gone|no tool|secret|size|none yet) \(/);
+    if (m) { const k = `${m[1]} ${m[2] ? 'not looked again, last time ' : ''}${m[3]}${/second try/.test(l) ? ' (second try)' : ''}${/lay over it/.test(l) ? ' with Bubble’s window over it' : ''}`; sums[k] = (sums[k] || 0) + 1; }
   }
   return Object.entries(sums).map(([k, n]) => `${k} ${n}×`).join(', ') || 'none';
 }
@@ -1041,10 +1053,11 @@ async function main() {
           let screen = '', result = '';
           watch('the left picture button', answer, !limit);
           await browserInFront([500, 650]); // between and below the two buttons
+          const [first, after] = clickAndSay('280,610', (r) => { result = r; });
           fake.script = [
             () => ({ calls: [['read_screen', {}]] }),
-            (m) => { screen = lastResult(m); return { calls: [['click', { at: '280,610' }]] }; },
-            (m) => { result = lastResult(m); return { text: 'OK.' }; },
+            (m) => { screen = lastResult(m); return first; },
+            after,
           ];
           await ui.say('Click the left picture button.');
           const questions = await follow(() => answer, 90000);
@@ -1077,10 +1090,11 @@ async function main() {
           let result = '';
           watch(`the button “${name}”`, answer, pays);
           await browserInFront([500, 650]); // below the buttons
+          const [first, after] = clickAndSay(at, (r) => { result = r; });
           fake.script = [
             () => ({ calls: [['read_screen', {}]] }),
-            () => ({ calls: [['click', { at }]] }),
-            (m) => { result = lastResult(m); return { text: 'OK.' }; },
+            () => first,
+            after,
           ];
           await ui.say(`Click the button ${name}.`);
           const questions = await follow(() => answer, 90000);

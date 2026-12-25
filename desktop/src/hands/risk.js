@@ -375,7 +375,7 @@ function pointsToPaying(e, s) {
   // The words are judged as if they were the button's name, line by line and together.
   const lines = String(e.drawn || '').split(/[\r\n\u2028\u2029]+/).filter(Boolean);
   return (lines.length > 1 ? [...lines, lines.join(' ')] : lines).some((line) =>
-    pays(clickOne({ ...s, element: { ...e, kind: 'button', role: 'button', label: line, hint: '', code: '', link: '', drawn: '', inWeb: true } })));
+    pays(clickOne({ ...s, element: { ...e, kind: 'button', role: 'button', label: line, hint: '', code: '', link: '', drawn: '', unread: false, inWeb: true } })));
 }
 /** Nothing of the page was read, and what has the keyboard isn't known either. */
 const unreadPage = (s) => !!s.unseen && !(s.focus && s.focus.inWeb && !/^document/.test(s.focus.role) && (s.focus.kind === 'field' || !nameless(s.focus.label)));
@@ -467,7 +467,7 @@ function element(raw, app = {}) {
   return { kind, role, label, hint, secret, value: secret || raw.value == null ? '' : String(raw.value), inWeb, inDialog: !!raw.inDialog, focused: !!raw.focused, enabled: raw.enabled !== false, terminal: role === 'terminal',
     // What was found out about something without a name; empty when unknown: id and classes (parts joined by " | "),
     // the address behind it, and the words read from its picture (one per line).
-    code: String(raw.code || ''), link: String(raw.link || ''), drawn: String(raw.drawn || '') };
+    code: String(raw.code || ''), link: String(raw.link || ''), drawn: String(raw.drawn || ''), unread: !!raw.unread };
 }
 
 const isSecretField = (text) => !!text && secretWords.found(splitName(text));
@@ -753,7 +753,7 @@ function clickOne(s, kind = '') {
   // A right click only opens a menu, but on a bare surface the app decides what it does.
   if (kind === 'right' && !e.inWeb) return e.kind === 'surface' && !words(fold(all)).length ? odd(`Right-click a spot in ${place}?`) : SAFE;
   if (e.kind === 'menu' || harmless) return SAFE;
-  if (e.inWeb && nameless(e.label) && pointsToPaying(e, s)) return unnamed(e, s, place, 'It looks like it is for buying.');
+  if (e.inWeb && nameless(e.label) && !e.unread && pointsToPaying(e, s)) return unnamed(e, s, place, 'It looks like it is for buying.');
   if (/^(close|x|✕|×)$/i.test(e.label.trim()) && e.kind === 'button') {
     return s.unsaved ? ask(`Close “${clean(s.window, 60)}” in ${place}? It has changes that aren’t saved.`, 'closing') : minor(`Close a window in ${place}?`);
   }
@@ -791,6 +791,8 @@ function clickOne(s, kind = '') {
 
   if (command && moneyWords.found(all)) return never(MONEY);
   if (command && isBank(s) && bankMoves.found(all)) return never(MONEY);
+  // Not read is not the same as harmless. Asked in these words until a look succeeds, so a yes stays a yes.
+  if (e.unread && e.inWeb && nameless(e.label)) return unnamed(e, s, place, 'Bubble couldn’t read what this button is.');
   if ((command && (riskyWords.found(all) || extraRisky.found(all))) || (buys && (button || box))) {
     return (costs ? bill : (q) => ask(q, kindBesidesPaying(all)))(e.label ? `Click ${name} in ${place}?` : `Click a button without a name in ${place}? It may be “${clean(splitName(e.hint), 50)}”.`);
   }

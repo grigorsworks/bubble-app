@@ -76,6 +76,9 @@ function words(pngBuffer, rectangle, info = {}) {
   return job;
 }
 
+/** Starts the reader ahead of the first picture. */
+const warm = () => { getWorker().catch(() => {}); };
+
 async function close() {
   const pending = workerPromise;
   workerPromise = null;
@@ -84,4 +87,4 @@ async function close() {
 
 function real(file) { return file.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`); }
 
-module.exports = { words, close };
+module.exports = { words, warm, close };

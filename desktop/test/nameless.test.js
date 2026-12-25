@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { createHands, withWords, scene } = require('../src/hands');
+const hands = require('../src/hands'), { createHands, withWords, scene } = hands;
 const { applies, buttonSized, secretNear, joined, createClues } = require('../src/hands/nameless');
 
 const el = (n, label, more = {}) => ({ n, role: 'Button', label, value: '', enabled: true, focused: false, secret: false, x: 100, y: n * 100, w: 120, h: 40, ...more });
@@ -138,7 +138,7 @@ test('a new look that brings nothing leaves nothing old behind', async () => {
   }
 });
 
-test('a picture that is read too slowly: a shop asks; elsewhere it goes through, which is the known limit', async () => {
+test('a picture that is read too slowly is asked about, in a shop and elsewhere', async () => {
   const slow = async (texts) => {
     const t = shop({ scroll: async () => {} }, { code: 'next-picture' }, 'Next');
     t.s.elements.push(...texts.map((label, i) => el(5 + i, label, { role: 'Text' })));
@@ -147,7 +147,7 @@ test('a picture that is read too slowly: a shop asks; elsewhere it goes through,
     t.s.about = {}; t.s.drawn = () => new Promise((r) => setTimeout(() => r('Buy now'), 4500));
     return (await go(t, call('click', { element: 2 }, 'd'))).v.pays;
   };
-  assert.deepStrictEqual(await Promise.all([slow(['$24.99', 'Add to cart']), slow(['Hills'])]), [true, false]);
+  assert.deepStrictEqual(await Promise.all([slow(['$24.99', 'Add to cart']), slow(['Hills'])]), [true, true]);
 });
 
 test('a sign from an icon font that is scrolled into view is looked at too', async () => {
@@ -188,13 +188,13 @@ test('no picture beside a password field, of something large, or of anything wit
 });
 
 test('a slow or broken look ends, what comes late still counts, and Stop ends it', async () => {
-  let give;
+  const give = [];
   const clues = createClues({ limit: 30 }), snap = { app: 'Google Chrome', exe: 'chrome', pid: 1, elements: [el(2, '')] };
-  const b = { about: async () => { throw new Error('gone'); }, drawnOn: () => new Promise((r) => { give = r; }) };
+  const b = { about: async () => { throw new Error('gone'); }, drawnOn: () => new Promise((r) => { give.push(r); }) };
   assert.strictEqual(await clues.study(b, snap, snap.elements[0]), true);
   assert.strictEqual(await clues.study(b, snap, snap.elements[0]), false);
   assert.ok(!clues.mark(snap).elements[0].drawn);
-  give('Buy now'); await new Promise((r) => setImmediate(r));
+  give.forEach((g) => g('Buy now')); await new Promise((r) => setImmediate(r));
   assert.strictEqual(clues.mark(snap).elements[0].drawn, 'Buy now');
   // A clue that points to paying stays, an old harmless name doesn't.
   assert.strictEqual(joined(joined('buy-now | next', '', ' | ', (x) => x === 'buy-now'), 'icon', ' | ', (x) => x === 'buy-now'), 'icon | buy-now');
@@ -212,8 +212,8 @@ test('a shop is still a shop when its price is scrolled away', () => {
   assert.deepStrictEqual([scene(snap(true)).shop, scene(snap(false)).shop, scene({ ...snap(true), elements: [el(2, '')] }).shop], [true, true, false]);
 });
 
-test('a screen that is slow to read and a look that fails don’t block a harmless button', async () => {
-  const t = shop({}, () => { throw new Error('too slow'); }, 'Hills');
+test('a screen that is slow to read doesn’t block a harmless button', async () => {
+  const t = shop({}, {}, 'Hills');
   await t.h.screenText();
   const c = call('click', { element: 2 });
   t.h.judge(c);
@@ -308,12 +308,12 @@ test('a look says what it brought: words, nothing there, or not read and why', a
     const log = [], snap = { ...CHROME, elements: [el(2, '', more), ...others] }, clues = createClues({ limit: 20, log: (l) => log.push(l) });
     await clues.study({ about: async () => ({ code: '' , whole: true }), ...b }, snap, snap.elements[0], { when: 'now' });
     assert.deepStrictEqual(clues.how(snap, snap.elements[0]), { code: 'nothing', drawn: how }, how);
-    assert.deepStrictEqual(log.map((l) => [l.part, l.how, l.when]), [['code', 'nothing', 'now'], ['picture', how, 'now']], how);
+    assert.deepStrictEqual(log.map((l) => [l.part, l.how, l.when]), [['code', 'nothing', 'now'], ...Array(['time', 'error'].includes(how) ? 2 : 1).fill(['picture', how, 'now'])], how);
     if (how !== 'time') continue;
     await new Promise((r) => setTimeout(r, 100)); // late, but still told
     assert.deepStrictEqual([log.at(-1).how, log.at(-1).late, clues.how(snap, snap.elements[0]).drawn], ['words', true, 'words']);
   }
-  for (const [how, about] of Object.entries({ words: async () => ({ code: 'icon7' }), nothing: async () => ({ code: '', link: '', whole: true }), time: async () => ({ code: '', whole: false }), error: fails('gone') })) {
+  for (const [how, about] of Object.entries({ words: async () => ({ code: 'icon7' }), nothing: async () => ({ code: '', link: '', whole: true }), part: async () => ({ code: 'icon7', whole: false }), error: fails('gone') })) {
     const snap = { ...CHROME, elements: [el(2, '')] }, clues = createClues();
     await clues.study({ about, drawnOn: async () => '' }, snap, snap.elements[0]);
     assert.strictEqual(clues.how(snap, snap.elements[0]).code, how, how);
@@ -343,29 +343,114 @@ test('the reader says how long a picture stood in line', async () => {
   } finally { Module._load = real; delete require.cache[ocr]; }
 });
 
-// These show the hole that is still open: they fail until “could not be read” is asked about.
-const NOT_YET = { todo: 'waits for the second pair of eyes on when to ask' };
+// Not read is not the same as nothing there.
 const press = call('click', { element: 2 });
-test('a look that is too slow twice is asked about as paying', NOT_YET, async () => {
-  const t = shop({}, {}, () => new Promise((r) => setTimeout(() => r('Hills'), 4300)));
-  assert.strictEqual((await go(t, press)).v.pays, true);
+const QUESTION = 'Click a button without a name on “Albums”? Bubble couldn’t read what this button is. This may cost money.';
+const slowly = (ms, words) => () => new Promise((r) => setTimeout(() => r(words), ms));
+test('not read, twice: asked about as paying, on every way that presses it, and a yes stays a yes', async () => {
+  const ways = { number: press, place: call('click', { at: '160,220' }), enter: call('press_keys', { keys: 'enter' }), space: call('press_keys', { keys: 'space' }), line: call('type_text', { text: 'a\nb' }) };
+  const holes = { slow: [{}, slowly(4300, 'Hills')], failing: [{}, fails('no picture')], 'a window over it': [{}, fails('over it', { covered: true })], 'half the code': [{ code: 'icon7', whole: false }, 'Hills'], 'code failing': [fails('no answer'), ''] };
+  await Promise.all(Object.entries(holes).flatMap(([hole, [about, drawn]]) => Object.entries(ways).map(async ([way, c]) => {
+    const t = shop({}, about, drawn);
+    if (!['number', 'place'].includes(way)) t.s.elements[1].focused = true;
+    const { v, run } = await go(t, c);
+    assert.deepStrictEqual([v.risk, v.pays, v.always], ['ask', true, false], `${hole}, ${way}: ${v.why}`);
+    if (way === 'number') assert.strictEqual(v.why, QUESTION);
+    assert.strictEqual(t.log.filter((l) => l === 'drawn').length + t.log.filter((l) => /^about/.test(l)).length, 3, `${hole}, ${way}: ${t.log}`);
+    assert.deepStrictEqual(acts(t.log), []);
+    const again = t.h.judge(c);
+    assert.deepStrictEqual([again.risk, again.why], [v.risk, v.why], 'judged the same after the yes');
+    const out = await run();
+    assert.ok(!out.isError, `${hole}, ${way}: ${out.text}`);
+    assert.strictEqual(acts(t.log).length, 1, `${hole}, ${way}`);
+  })));
 });
-test('a look that fails twice is asked about as paying', NOT_YET, async () => {
-  assert.strictEqual((await go(shop({}, {}, fails('covered')), press)).v.pays, true);
-});
-test('a look that fails once and then works is judged by its words', NOT_YET, async () => {
-  for (const [words, pays] of [['Hills', false], ['Buy now', true]]) {
+test('a look that fails once and then works is judged by its words', async () => {
+  for (const [words, pays] of [['Hills', false], ['', false], ['Buy now', true]]) {
     let n = 0;
-    const t = shop({}, {}, () => { if (!n++) throw new Error('covered'); return words; });
+    const t = shop({}, {}, () => { if (!n++) throw new Error('no picture'); return words; });
     assert.strictEqual((await go(t, press)).v.pays, pays, words);
     assert.strictEqual(n, 2, 'looked twice');
   }
-});
-test('a first look with Bubble’s own window in the picture doesn’t stand for the look right before the press', NOT_YET, async () => {
   let n = 0;
-  const t = shop({}, {}, () => (n++ ? 'Buy now' : ''));
-  const { run } = await go(t, press);
-  assert.ok((await run()).isError, 'pressed after the first look alone');
+  const t = shop({ about: async (_, ms) => (n++ ? (assert.ok(ms >= 1000), { code: 'icon7', whole: true }) : { code: '', whole: false }) }, {}, 'Hills');
+  assert.strictEqual((await go(t, press)).v.pays, false); assert.strictEqual(n, 2);
+});
+test('found unread only at the press: nothing is pressed, and the next call asks', async () => {
+  const t = shop({}, {}, fails('no picture'));
+  await t.h.screenText(); t.h.judge(press);
+  assert.match((await t.h.run(press)).text, /^Not done.*ask again/); assert.deepStrictEqual(acts(t.log), []);
+  assert.strictEqual((await go(t, { ...press, id: 'd' })).v.pays, true);
+  // After Tab the same keys again would move on, so it says to press that key alone.
+  const u = shop({}, {}, fails('no picture'));
+  u.b.keys = async (k) => { u.log.push(`keys ${k}`); u.s.elements[1].focused = true; };
+  assert.match((await (await go(u, call('press_keys', { keys: 'tab enter' }))).run()).text, /Press that key on its own/);
+  assert.deepStrictEqual(acts(u.log), ['keys tab']);
+});
+test('of several places the first one that wasn’t read is asked about, also the sixth', async () => {
+  const t = shop({}, {}, 'Hills');
+  t.s.elements = [el(1, 'Photos', { role: 'Text' }), ...[2, 3, 4, 5, 6, 7, 8].map((n) => el(n, '', { x: 100 + n }))];
+  let looks = 0;
+  t.s.drawn = () => { if (++looks >= 6) throw new Error('no picture'); return 'Hills'; };
+  const { v } = await go(t, call('click', { at: [2, 3, 4, 5, 6, 7, 8].map((n) => `160,${n * 100 + 20}`).join(' ') }));
+  assert.strictEqual(v.pays, true, v.why); assert.strictEqual(looks, 7, 'two tries at the sixth, none at the seventh');
+});
+test('it is kept while nobody answers, and only a look that succeeds clears it', async () => {
+  let time = 1000, drawn = fails('no picture');
+  const clues = createClues({ now: () => time }), snap = { ...CHROME, elements: [el(2, '')] }, b = { about: async () => ({ code: 'icon7', whole: true }), drawnOn: () => drawn() };
+  const study = () => clues.study(b, snap, snap.elements[0]);
+  await study(); assert.ok(clues.mark(snap).elements[0].unread);
+  time = 60000; assert.ok(clues.mark(snap).elements[0].unread, 'after a minute');
+  await study(); assert.ok(clues.mark(snap).elements[0].unread, 'failed again');
+  time = 100000; snap.elements.push(el(3, 'Password', { role: 'Edit', secret: true, y: 260 }));
+  await study(); assert.ok(clues.mark(snap).elements[0].unread, 'no picture may be taken now');
+  snap.elements.pop(); time = 110000; drawn = async () => '';
+  await study(); assert.ok(!clues.mark(snap).elements[0].unread, 'read, nothing there');
+  // Cut off in the middle: not read.
+  const cut = createClues(); cut.study({ drawnOn: () => new Promise(() => {}) }, snap, snap.elements[0]);
+  await new Promise((r) => setImmediate(r)); assert.ok(cut.mark(snap).elements[0].unread);
+});
+test('what can’t be looked at isn’t asked about: no tool, a password field beside it, the size', async () => {
+  for (const [what, [drawn, more, others]] of Object.entries({ 'no tool': [fails('Install it', { noTool: true })], size: [fails('x'), { w: 900 }], secret: [fails('x'), {}, [el(3, 'Password', { role: 'Edit', secret: true, y: 260 })]] })) {
+    const t = shop({}, {}, drawn);
+    t.s.elements = [el(1, 'Photos', { role: 'Text' }), el(2, '', more), ...(others || [])];
+    assert.strictEqual((await go(t, press)).v.pays, false, what);
+  }
+});
+test('something that is gone is no paying question', async () => {
+  const t = shop({}, fails('gone', { code: 'gone' }));
+  assert.strictEqual((await go(t, press)).v.pays, false);
+  assert.match((await t.h.run(press)).text, /keeps changing/); assert.deepStrictEqual(acts(t.log), []);
+});
+test('Bubble’s own window in the picture: before the question it says nothing, at the press it is not read', async () => {
+  let lies = true;
+  hands.setLiesOver(() => lies);
+  try {
+    // The big window is there before the question and gone at the press: looked at anew, and that finds it.
+    const t = shop({ takesScreen: true }, {}, 'Buy now'), { v, run } = await go(t, press);
+    assert.strictEqual(v.pays, false); assert.ok(!t.log.includes('drawn'));
+    lies = false;
+    assert.ok((await run()).isError); assert.deepStrictEqual(acts(t.log), []);
+    assert.strictEqual((await go(t, { ...press, id: 'd' })).v.pays, true);
+    // It stays, such as the small window or a note.
+    lies = true;
+    const u = shop({ takesScreen: true }, {}, ''), first = await go(u, press);
+    assert.ok((await first.run()).isError); assert.ok(!u.log.includes('drawn')); assert.deepStrictEqual(acts(u.log), []);
+    const next = await go(u, { ...press, id: 'd' });
+    assert.strictEqual(next.v.why, QUESTION); assert.ok(!(await next.run()).isError); assert.strictEqual(acts(u.log).length, 1);
+    // Windows takes the picture of that window alone.
+    const w = shop({}, {}, 'Hills'), there = await go(w, press);
+    assert.strictEqual(there.v.pays, false); assert.ok(!(await there.run()).isError);
+  } finally { hands.setLiesOver(() => false); }
+});
+test('Linux: faint words count only when they point to paying', async () => {
+  const png = Buffer.alloc(24); png.writeUInt32BE(400, 16);
+  const said = (...words) => withWords({ snapshot: async () => ({ app: 'Google Chrome', exe: 'chrome', page: 9, frame: { x: 0, y: 0, w: 400, h: 300 }, elements: [1, 2, 3, 4, 5].map((n) => el(n, 'x')) }), capture: async () => ({ png, whole: false }), press: async () => true },
+    () => ({ words: async () => words.map(([text, confidence]) => ({ text, line: text, confidence })) }));
+  for (const [words, kept] of [[[['Buy now', 20]], 'Buy now'], [[['~l', 10]], ''], [[['Hills', 90], ['iz', 12]], 'Hills'], [[], '']]) {
+    const b = said(...words); await b.snapshot();
+    assert.strictEqual(await b.drawnOn({ x: 10, y: 10, w: 40, h: 20 }), kept);
+  }
 });
 test('a look that reads nothing there is no question', async () => {
   const { v, run } = await go(shop({}, {}, ''), press);

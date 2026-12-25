@@ -443,7 +443,7 @@ def about(request):
     known, _ = known_thing(request)
     if known.secret:
         raise Problem("That is a password field, which is only for you.", "secret")
-    end = time.monotonic() + ABOUT_SECONDS
+    end = time.monotonic() + max(ABOUT_SECONDS, min(float(request.get("ms") or 0) / 1000, 2))
     names, links = [], []
     left, whole = 12, True
     size = known.box["w"] * known.box["h"] if known.box else 0

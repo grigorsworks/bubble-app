@@ -812,6 +812,12 @@ function Start-Reader {
     }
 }
 
+# Whether this Windows can read text in pictures at all. Some have no reader, or none for the user's languages.
+function Test-Reader {
+    try { Start-Reader } catch { return $false }
+    return ($script:ocr -ne $null)
+}
+
 # The lines of text in a picture. $ms: how long it may take in all.
 function Read-Picture($bmp, $ms) {
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -1008,7 +1014,10 @@ function Invoke-Request($req) {
         'about' {
             $n = [int]$req.n
             if ($n -gt [Hands]::Count) { return @{ code = ''; link = ''; whole = $true } }
-            return [Hands]::About($n, 400)
+            return [Hands]::About($n, [Math]::Min(2000, [Math]::Max(400, [int]$req.ms)))
+        }
+        'reader' {
+            return @{ reader = (Test-Reader) }
         }
         'drawn' {
             $h = [Hands]::Front($self)
@@ -1016,9 +1025,9 @@ function Invoke-Request($req) {
             if ($h -eq [IntPtr]::Zero -or $h -ne $script:window) { Stop-With 'not_front' 'Another window is in front now, so Bubble took no picture. Read the screen again.' }
             [Hands]::Reachable($h)
             if ([Hands]::GetForegroundWindow() -eq $h) { Test-Secret }
+            if (-not (Test-Reader)) { return @{ words = ''; reader = $false } }
             $drawn = [string](Get-Drawn $h ([int]$req.x) ([int]$req.y) ([int]$req.w) ([int]$req.h))
-            Start-Reader
-            return @{ words = $drawn; reader = ($script:ocr -ne $null) }
+            return @{ words = $drawn; reader = $true }
         }
         'reveal' {
             Test-User
