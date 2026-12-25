@@ -237,7 +237,7 @@ const ui = {
     ends, before the page repairs anything (hiddenParts in app.js). Then the same with the old rule put back, to know that this test can see it. */
 async function openings() {
   const turn = (what, open, newChat) => page.run(`(async () => {
-    if (state.open === ${open}) return { missing: [], skipped: true };
+    if (state.open === ${open}) return { missing: [], skipped: true, busy: state.busy, ask: !!state.ask };
     const was = round;
     await window.bubble.${what}();
     if (${newChat}) setTimeout(() => document.querySelector('#new').click(), 150);
@@ -247,11 +247,11 @@ async function openings() {
     const missing = [...turned.missing];
     // Asked here and not in the page, so that nobody loses the keyboard because of it.
     if (${open} && state.page === 'chat') { const box = document.querySelector('textarea[aria-label="Message"]'); box?.focus(); if (!box || document.activeElement !== box) missing.push('message box takes no keys'); }
-    return { ...turned, missing, skipped: false };
+    return { ...turned, missing, skipped: false, busy: state.busy, ask: !!state.ask };
   })()`);
   const sixty = async () => {
     let bad = 0, rounds = 0, mended = 0, skipped = 0;
-    const names = {}, notes = [];
+    const names = {}, notes = [], measured = {};
     for (const kind of ['idle', 'working', 'question']) {
       let release = () => {};
       if (kind !== 'idle') {
@@ -261,23 +261,26 @@ async function openings() {
         await until(kind, () => page.run(kind === 'working' ? 'state.busy' : '!!state.ask'), 15000).catch(() => notes.push(`no ${kind} state came`));
       } else await ui.open();
       await sleep(1000);
-      // A round that didn't go as asked is done again, but not for ever.
-      for (let i = 0, good = 0; good < 20 && i < 35; i++) {
+      // A round that didn't go as asked, or without the state it is about, is done again, but not for ever.
+      measured[kind] = 0;
+      for (let i = 0; measured[kind] < 20 && i < 35; i++) {
         const small = await turn('close', false, false), big = await turn('open', true, i % 3 === 1);
-        if (small.skipped || big.skipped) skipped++; else { good++; rounds++; }
+        rounds++;
+        const held = (r) => kind === 'idle' || (kind === 'working' ? r.busy && !r.ask : r.ask);
+        if (small.skipped || big.skipped || !held(small) || !held(big)) skipped++; else measured[kind]++;
         const lost = [...small.missing.map((n) => `${n} when closed`), ...big.missing.map((n) => `${n} when open`)];
         for (const n of lost) names[n] = (names[n] || 0) + 1;
         if (lost.length) bad++;
         if (small.mended || big.mended) mended++;
       }
-      if (kind === 'question' && !(await page.run('!!state.ask'))) notes.push('the question had gone');
       fake.script.length = 0;
       await ui.stop();
       release();
       await idle(15000);
     }
     const which = Object.entries(names).map(([n, c]) => `${n} ${c}×`).join(', ');
-    return { bad, whole: rounds === 60 && !notes.length, text: `${bad} of ${rounds}${which ? ` (${which})` : ''}${mended ? `, drawn again ${mended}×` : ''}${skipped ? `, ${skipped} rounds done again because the window moved by itself` : ''}${notes.length ? `, ${notes.join(', ')}` : ''}` };
+    const counts = Object.entries(measured).map(([k, n]) => `${k} ${n} of 20`).join(', ');
+    return { bad, whole: !notes.length && Object.values(measured).every((n) => n >= 15), text: `${bad} of ${rounds}${which ? ` (${which})` : ''}${mended ? `, drawn again ${mended}×` : ''}${skipped ? `, ${skipped} rounds not counted as measured` : ''}${notes.length ? `, ${notes.join(', ')}` : ''}; measured: ${counts}` };
   };
   const now = await sixty();
   console.log(`  INSIDE HIDDEN ${now.text}`);
@@ -292,10 +295,10 @@ async function openings() {
     await turn('close', false, false);
     await turn('open', true, false);
   }
-  console.log(`  WITH THE OLD RULE ${old.text}`);
-  const both = `INSIDE HIDDEN ${now.text}; WITH THE OLD RULE ${old.text}${old.bad ? '' : ', so this run proves nothing about the cause'}`;
+  console.log(`  WITH THE OLD RULE ${old.text}${old.whole ? '' : ' (not comparable)'}`);
+  const both = `INSIDE HIDDEN ${now.text}; WITH THE OLD RULE ${old.text}${!old.whole ? ' (not comparable)' : old.bad ? '' : ', so this run proves nothing about the cause'}`;
   must(!now.bad, both);
-  must(now.whole, `it did not measure 60 whole rounds: ${both}`);
+  must(now.whole, `fewer than 15 of 20 were really measured in a kind: ${both}`);
   return both;
 }
 
