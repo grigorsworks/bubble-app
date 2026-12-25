@@ -973,7 +973,11 @@ function pressOne(k, s) {
 
 const RANK = { safe: 0, minor: 1, ask: 2, never: 3 };
 /** The worst of several. The user must see everything a yes would cover, and “Always allow” covers one kind only. */
-function together(rules) {
+/** The first that may cost money. A yes covers that one and no other. */
+const paying = (rules) => rules.findIndex(pays);
+
+function together(all) {
+  const first = paying(all), rules = all.filter((r, i) => !pays(r) || i === first);
   const worst = rules.reduce((w, r) => (RANK[r.risk] > RANK[w.risk] ? r : w), SAFE);
   if (worst.risk !== 'ask') return worst;
   const asks = rules.filter((r) => r.risk === 'ask');
@@ -981,14 +985,16 @@ function together(rules) {
   return { risk: 'ask', why: [...new Set(asks.map((r) => r.why))].join(' '), kind: kinds.length > 1 ? 'several' : kinds[0], kinds };
 }
 
-function press(keys, s) {
-  const combos = parseKeys(keys);
-  if (!combos) return SAFE; // run refuses it with an explanation
+const press = (keys, s) => together(presses(keys, s));
+
+/** Each key by itself. */
+function presses(keys, s) {
   let here = s;
-  return together(combos.map((k, i) => {
+  const combos = parseKeys(keys) || []; // run refuses what makes no sense, with an explanation
+  return combos.map((k, i) => {
     if (i > 0 && movesFocus(combos[i - 1])) here = { ...here, focus: null, moved: true };
     return pressOne(k, here);
-  }));
+  });
 }
 
 function scroll(s) {
@@ -1024,5 +1030,5 @@ function judge(call, s = {}) {
 
 module.exports = {
   COSTS, pays, isShop, isTill, isMail, isEditorApp, judge, together, RANK, kindOf, isFileManager, looksLikeCommand, typedAddress, click, type, press, pressOne, url, webAddress, element, isSecretField, looksLikeCard, parseKeys, shown, movesFocus, closesAll, isSystemKey,
-  isPasswordManager, isTerminal, isSystemPrompt, isSettings, isBrowser, clean, fold, nameless, saysOtherwise, linkPays, pointsToPaying,
+  isPasswordManager, isTerminal, isSystemPrompt, isSettings, isBrowser, clean, fold, paying, presses, nameless, saysOtherwise, linkPays, pointsToPaying,
 };

@@ -608,7 +608,8 @@ async function onScreen() {
 
 /** Whether nothing lies over the window: other apps' windows, small videos, messages that pop up. Only then does a picture
     of its place show that window alone. Bubble's own windows and the window's own menus don't count.
-    With a `part` of the window: 'part' when something lies over the window, but not over that. */
+    With a `part` of the window: 'part' when something lies over the window, but not over that, and 'own' when Bubble itself
+    lies over it. This list is in the pixels of the screen, as the buttons are. Electron's own sizes aren't on a scaled screen. */
 async function uncovered(win, part = null) {
   const [seen, place] = [await onScreen(), await windowPlace(win.id)];
   if (!seen || !place) return false;
@@ -628,6 +629,7 @@ async function uncovered(win, part = null) {
     if (stats && (/Map State: IsUn/.test(stats) || /Class: InputOnly/.test(stats))) continue; // not to be seen
     const inside = ((await quiet('xwininfo', ['-id', id, '-children'])) || '').match(/^\s*0x[0-9a-f]+/gim) || [];
     const owners = await Promise.all([id, ...inside.slice(0, 10).map((x) => String(parseInt(x, 16)))].map(async (x) => Number(await quiet('xdotool', ['getwindowpid', x])) || 0));
+    if (spot && owners.includes(process.pid) && over(w, spot)) return 'own';
     if (owners.some((pid) => pid && (pid === process.pid || pid === win.pid))) continue;
     if (!spot || over(w, spot)) return false;
     clear = false;
@@ -636,6 +638,7 @@ async function uncovered(win, part = null) {
 }
 /** This computer can't do it at all, however often it is tried. */
 const noTool = (message) => Object.assign(new Error(message), { noTool: true });
+const underMe = () => Object.assign(new Error('Bubble’s own window lies over that.'), { covered: true, own: true });
 const COVERED = 'Something lies over that window, so Bubble took no picture. Bring the window to the front with nothing over it, then ask again.';
 
 /** Only looks: no window is brought to the front for it, and no other window may be in the picture.
@@ -649,6 +652,7 @@ async function capture(part = null, mayWhole = true) {
   if (win && lastSnapshot && lastSnapshot.windowId && lastSnapshot.windowId !== `x11:${win.id}`) throw Object.assign(new Error('Another window is in front now, so Bubble took no picture. Read the screen again.'), { code: 'not_front' });
   const free = win ? await uncovered(win, part) : true;
   if (free === 'part') mayWhole = false; // the whole window would show what lies over it
+  if (free === 'own') throw underMe();
   if (!free) throw onPath('xwininfo') ? Object.assign(new Error(COVERED), { covered: true }) : noTool('To look at a window, Bubble needs the package x11-utils.');
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'bubble-'));
   const file = path.join(dir, 'window.png');
@@ -675,6 +679,7 @@ async function capture(part = null, mayWhole = true) {
       if (data && data.subarray(0, 8).equals(PNG)) {
         // Something may have popped up in that moment.
         const still = win ? await uncovered(win, part) : true;
+        if (still === 'own') throw underMe();
         if (!still || (still === 'part' && !cut)) throw Object.assign(new Error(COVERED), { covered: true });
         return part ? { png: data, whole: !cut } : data;
       }

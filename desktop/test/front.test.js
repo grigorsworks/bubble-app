@@ -68,6 +68,15 @@ ${[...lines, '0x50 (has no name): ()  310x230+5+0  +5+0', '0x40 (has no name): (
     script('import', `echo "import $*" >> "${log}"; for f; do :; done; printf '\\211PNG\\r\\n\\032\\n' > "$f"`);
     assert.equal((await linux.capture({ x: 20, y: 20, w: 40, h: 20 })).whole, false);
     assert.match(said(), /^import -window 5 -crop 40x20\+20\+20 .*\n$/);
+    // Bubble's own window over the button. Both are in the pixels of the screen, so the scale plays no part: the pill at 100, 150 and
+    // 200 %, and one on a second screen that is scaled differently and begins at 3840. Electron would give 50,0 and 220x116 for the first three.
+    const place = { x: 45, y: 30, w: 40, h: 20 }; // on the screen: 55,50 to 95,70
+    for (const [w, h, x, y, lies] of [[220, 116, 50, 0, true], [330, 174, 75, 0, true], [440, 232, 100, 0, false], [440, 232, 60, 0, true], [330, 174, 3890, 0, false]]) {
+      cover(`0x70 (has no name): ()  ${w}x${h}+${x}+${y}  +${x}+${y}`);
+      const got = linux.capture(place);
+      if (lies) await assert.rejects(got, (e) => e.covered === true && e.own === true, `${w}x${h}+${x}`); else assert.equal((await got).whole, false, `${w}x${h}+${x}`);
+    }
+    said();
     fs.rmSync(path.join(dir, 'import'));
     cover('0x72 "two\nlines": ()  100x100+400+0  +400+0', '0x74 "odd');
     await assert.rejects(linux.capture(), /Something lies over/);

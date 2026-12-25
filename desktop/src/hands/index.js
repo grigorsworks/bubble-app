@@ -179,12 +179,13 @@ function weigh(call, snap) {
     const spots = places(a.at), rect = windowRect(snap);
     if (spots && rect) {
       const seen = spots.map((p) => scene(snap, at(snap, screenPoint(rect, p))));
-      return { rule: risk.together(seen.map((s) => risk.judge(call, s))), target: seen.map(aim) };
+      const rules = seen.map((s) => risk.judge(call, s)), named = risk.paying(rules);
+      return { rule: risk.together(rules), target: seen.map(aim), flags: rules.map((r, i) => (risk.pays(r) ? (i === named ? 'pay' : 'more') : r.risk)) };
     }
   }
   const n = num(a.element);
   const s = scene(snap, n == null ? null : snap.elements.find((e) => e.n === n));
-  return { rule: risk.judge(call, s), target: call.name === 'open_url' || call.name === 'open_app' ? '' : aim(s) };
+  return { rule: risk.judge(call, s), named: call.name === 'press_keys' ? risk.paying(risk.presses(a.keys, s)) : 0, target: call.name === 'open_url' || call.name === 'open_app' ? '' : aim(s) };
 }
 
 // ---------- still the same? ----------
@@ -209,6 +210,7 @@ const beside = (snap, e) => snap.elements.filter((x) => x !== e && x.label && x.
   .map((x) => `${x.role}|${x.label}`).sort().join('\n');
 
 class Halt extends Error {}
+const ONCE = 'Not done: a double click would press something that may cost money twice, and a yes counts for one press. Click it once.';
 
 function createHands(makeBackend, { log = null } = {}) {
   let backend = null;
@@ -217,7 +219,7 @@ function createHands(makeBackend, { log = null } = {}) {
   let trouble = ''; // why the last reading failed, in words for the user
   let queue = Promise.resolve();
   const judged = new Map(); // call id -> {args, risk, target, kinds, snap}
-  const clues = createClues({ log, over: (place) => liesOver(place) }); // about things without a name
+  const clues = createClues({ log }); // about things without a name
 
   const be = () => (backend || (backend = makeBackend()));
 
@@ -249,12 +251,16 @@ function createHands(makeBackend, { log = null } = {}) {
       try {
         const snap = await read();
         if (!sameWindow(before, snap)) return;
+        let blind = false;
+        const end = Date.now() + 8000;
         for (const old of found) {
           if (over()) return;
           const far = (e) => Math.hypot(e.x - old.x, e.y - old.y);
           const e = snap.elements.filter((x) => like(x, old) && far(x) <= 40).sort((x, y) => far(x) - far(y))[0];
-          if (e) await clues.study(be(), snap, e, { same: { snap: before, e: old }, when: 'before the question', early: true });
-          if (e && clues.unread(snap, e)) return; // the first one that couldn't be read is asked about
+          // After the first that couldn't be read the rest counts as not read too. So nothing is pressed twice because of a later one.
+          if (e && (blind || Date.now() > end)) clues.skip(be(), snap, e, { snap: before, e: old });
+          else if (e) await clues.study(be(), snap, e, { same: { snap: before, e: old }, when: 'before the question', early: true });
+          blind ||= !!e && clues.unread(snap, e);
         }
       } finally { signal?.removeEventListener('abort', onAbort); }
     }).catch(() => {}); // the look right before the press decides
@@ -280,14 +286,14 @@ function createHands(makeBackend, { log = null } = {}) {
 
   function judge(call) {
     clues.mark(shown);
-    const { rule, target } = weigh(call, shown);
+    const { rule, target, flags, named } = weigh(call, shown);
     const acts = ACTING.has(call.name);
     let level = rule.risk;
     if (level === 'safe' && acts) level = 'control';
     if (level === 'minor') level = acts ? 'control' : 'ask';
     if (judged.size > 60) judged.clear();
     const kind = level === 'ask' ? rule.kind || 'unclear' : undefined;
-    judged.set(call.id, { args: JSON.stringify(call.arguments || {}), risk: level, target, kinds: rule.kinds || [kind], snap: shown });
+    judged.set(call.id, { args: JSON.stringify(call.arguments || {}), risk: level, target, kinds: rule.kinds || [kind], flags, named, snap: shown });
     // `control`: the one-time yes is needed too, also before an "ask" question.
     // `always`: whether “Always allow” may be offered. A question about several kinds of things is asked every time.
     return { risk: level, why: rule.why, control: acts && level !== 'never', ...(kind ? { kind, always: kind !== 'several' && !risk.pays(rule), pays: risk.pays(rule) } : {}) };
@@ -331,14 +337,25 @@ function createHands(makeBackend, { log = null } = {}) {
 
     const before = (approval && approval.snap) || shown; // the screen the call was judged on
     /** The last word, with the screen as it is now. `later`: a key after the first, whose place moved on with the ones before it. */
-    const allow = (rule, target, { index, later } = {}) => {
+    const allow = (rule, target, { index, key } = {}) => {
+      const later = key > 0;
       if (rule.risk === 'never') throw new Halt(`Not done, Bubble never does this: ${rule.why}`);
       const needsOk = rule.risk === 'ask' || (rule.risk === 'minor' && !ACTING.has(call.name));
       if (!needsOk) return;
       if (!approved) throw new Halt(`Not done: on the screen as it is now this needs the user’s OK. ${later ? 'Press that key on its own' : 'Call it again'} and Bubble will ask.`);
       const changed = new Halt('Not done: the screen changed after the user agreed. Read the screen and ask again.');
-      if (rule.risk === 'ask' && !(rule.kinds || [rule.kind]).every((k) => approved.kinds.includes(k))) {
+      // A yes to “it may cost money” also covers the same thing when a new look found nothing of that kind.
+      const lesser = rule.kind === 'unclear' && (index != null ? approved.flags?.[index] === 'pay' : approved.kinds.includes('paying') && (key == null || key === approved.named));
+      if (rule.risk === 'ask' && !lesser && !(rule.kinds || [rule.kind]).every((k) => approved.kinds.includes(k))) {
         throw later ? new Halt('Not done: what has the keyboard now needs its own OK. Press that key on its own and Bubble will ask.') : changed;
+      }
+      // One yes covers one press that may cost money, and only the one that the question was about.
+      if (risk.pays(rule)) {
+        if (key != null && key !== approved.named) throw new Halt('Not done: what has the keyboard now may cost money, and a yes counts for one press. Press that key on its own and Bubble will ask.');
+        const flag = index == null ? 'pay' : approved.flags?.[index];
+        if (flag === 'more') throw new Halt('Not done: this one may cost money too, and a yes counts for one. Call it again and Bubble will ask.');
+        if (flag !== 'pay') throw new Halt('Not done: this one may cost money, and the user hasn’t said yes to that. Call it again and Bubble will ask.');
+        if (call.name === 'click' && /^\s*double\s*$/i.test(String(a.kind || ''))) throw new Halt(ONCE);
       }
       const agreed = index == null ? approved.target : Array.isArray(approved.target) ? approved.target[index] : null;
       if (!later && agreed !== target) throw changed;
@@ -366,12 +383,20 @@ function createHands(makeBackend, { log = null } = {}) {
         front window, the element and its place are read again. */
     const known = async (snap, find, exact) => {
       const done = new Set();
-      let e = find(snap);
+      let e = find(snap), moves = 0;
+      // It may have moved since the question. The yes was for the thing, not for its place.
+      try { if (before && clues.follow(before, find(before), snap, e)) clues.mark(snap); } catch { /* it wasn't there then */ }
       for (let i = 0; await clues.study(b, snap, e, { done, when: 'right before the press' }); i++) {
         if (i > 2) throw new Halt('Not done: the screen keeps changing. Read the screen again.');
         halted();
+        const was = snap, old = e;
         snap = await fresh(exact);
         e = find(snap);
+        if (!clues.follow(was, old, snap, e)) continue;
+        // One more look where it is now. If it has moved again by then, no look says what it is.
+        if (++moves > 1) clues.skip(b, snap, e);
+        clues.mark(snap);
+        if (moves > 1) break;
       }
       return { snap, e };
     };
@@ -478,14 +503,27 @@ function createHands(makeBackend, { log = null } = {}) {
       const spots = places(a.at);
       if (!spots) throw new Halt('“at” must be one to 20 places like 500,300, each number from 0 to 1000.');
       let done = 0;
-      for (const [i, spot] of spots.entries()) {
-        const soFar = done ? ` ${done} of ${spots.length} places were clicked.` : '';
+      const look = async (spot, soFar = '') => {
         const { snap } = await known(await fresh(true), (now) => spotOf(now, spot), true);
         const rect = windowRect(snap);
         if (!rect) throw new Halt(`Bubble can’t tell where the window is.${soFar}`);
-        const p = screenPoint(rect, spot);
-        const s = scene(snap, at(snap, p));
-        allow(risk.judge(call, s), aim(s), { index: i });
+        const p = screenPoint(rect, spot), s = scene(snap, at(snap, p));
+        return { p, rule: risk.judge(call, s), target: aim(s) };
+      };
+      // All of them are judged before the first is pressed. So nothing is pressed twice because a later one needs a question.
+      if (spots.length > 1) {
+        for (const [i, spot] of spots.entries()) {
+          const { rule, target } = await look(spot);
+          if (risk.pays(rule) && approved?.flags?.[i] === 'more') break; // here it stops later
+          try { allow(rule, target, { index: i }); } catch (e) { throw e instanceof Halt ? new Halt(`${e.message} Nothing was clicked.`) : e; }
+        }
+      }
+      for (const [i, spot] of spots.entries()) {
+        const soFar = done ? ` The first ${done} of ${spots.length} places were clicked: leave them out next time.` : '';
+        const { p, rule, target } = await look(spot, soFar);
+        try { allow(rule, target, { index: i }); } catch (e) {
+          throw e instanceof Halt ? new Halt((done ? e.message.replace('Call it again', 'Call click with only the places that are left') : e.message) + soFar) : e;
+        }
         await untouched(soFar);
         await b.clickAt(p.x, p.y, opts);
         done++;
@@ -520,6 +558,11 @@ function createHands(makeBackend, { log = null } = {}) {
         const w = weigh(call, snap);
         allow(w.rule, w.target);
       }
+      const writes = risk.element(focusOf(snap) || {}, appOf(snap)).kind === 'field';
+      if (risk.pays(weigh(given(a.element) ? { ...call, arguments: { ...a, element: focusOf(snap)?.n } } : call, snap).rule) && (value.match(writes ? /\n/g : /\s/g) || []).length > 1) {
+        throw new Halt(writes ? 'Not done: several new lines could send something that costs money more than once. Leave them out.'
+          : 'Not done: Bubble can’t see a text field there, so typing this could press a button that costs money more than once. Click the field first.');
+      }
       // The focus can jump while a long text is typed, at worst into a password field, so it is looked at again.
       const field = focusOf(snap), letters = Array.from(value);
       for (let i = 0; i < letters.length; i += 400) {
@@ -553,7 +596,7 @@ function createHands(makeBackend, { log = null } = {}) {
         const rule = risk.pressOne(k, s);
         // An approval covers the field it was given for. Keys after it are covered in the same window, for the same kind of thing.
         if (pressed && rule.risk === 'ask' && before && !sameWindow(before, snap)) throw new Halt(`Not done: another window came to the front.${soFar} Read the screen again.`);
-        allow(rule, aim(s), { later: pressed > 0 });
+        allow(rule, aim(s), { key: pressed });
         await untouched(soFar);
         await b.keys(k.combo);
         pressed++;
@@ -695,7 +738,6 @@ function withWords(linux, read = () => require('./ocr.js')) {
     },
     async press(n) { return words.has(Number(n)) ? false : linux.press(n); },
     /** The words in the picture of one button. Only that part is read. */
-    takesScreen: true,
     async drawnOn(part, info = {}) {
       if (!last || !last.frame || !last.frame.w) throw new Error('This window does not say where it is.');
       const box = { x: part.x - last.frame.x, y: part.y - last.frame.y, w: part.w, h: part.h };
@@ -716,8 +758,6 @@ function withWords(linux, read = () => require('./ocr.js')) {
 
 /** main.js sets this: it keeps Bubble's own window out of the mouse's way while `work` runs. */
 let makeWay = (work) => work();
-/** main.js sets this too: whether one of Bubble's own windows lies over a place on the screen. */
-let liesOver = () => false;
 /** Only for the test on GitHub's computers, which names a file for it: one line for each closer look. No words of a page. */
 const lookLog = process.env.BUBBLE_LOOK_LOG ? (l) => {
   const was = l.ago === undefined ? '' : `not looked again, ${l.ago} ms after the last time: `;
@@ -747,4 +787,4 @@ function platformBackend() {
   return fakeBackend();
 }
 
-module.exports = { ...createHands(platformBackend, { log: lookLog }), createHands, fakeBackend, places, withWords, scene, ACTING, missing, limits, handBack, setMakeWay: (f) => { makeWay = f; }, setLiesOver: (f) => { liesOver = f; } };
+module.exports = { ...createHands(platformBackend, { log: lookLog }), createHands, fakeBackend, places, withWords, scene, ACTING, missing, limits, handBack, setMakeWay: (f) => { makeWay = f; } };

@@ -4,9 +4,9 @@
 //
 // A backend may give: about(n) -> {code, link}
 //   (about gets a second value on the second try: how many ms it may take; `whole` false: only a part was read)
-//   and takesScreen: its pictures are of the screen, so Bubble's own windows can be in them
 //   and drawnOn({x,y,w,h}, info) -> the words in the picture of that place, one line each. It may write into `info`:
-//   waited (ms in line), seen and sure (how many words). An error with noTool: this computer can't do it; with covered: a window lies over it.
+//   waited (ms in line), seen and sure (how many words). An error with noTool: this computer can't do it; with covered: a window lies over it, with own:
+//   it is one of Bubble's.
 
 const risk = require('./risk');
 
@@ -59,14 +59,14 @@ const KEPT = 120000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** `log` gets one entry for each look, or for why there was none: {part, how, when, ms, …}. Never any words.
-    `over` says whether one of Bubble's own windows lies over a place. */
-function createClues({ now = Date.now, limit = LIMIT, log = null, over = () => false } = {}) {
+*/
+function createClues({ now = Date.now, limit = LIMIT, log = null } = {}) {
   const known = new Map(); // key -> {code, link, drawn, how: {code, drawn}, asked, looked, at}
 
   function entry(key) {
     let c = known.get(key);
     if (!c) {
-      c = { code: '', link: '', drawn: '', how: { code: '', drawn: '' }, asked: -Infinity, looked: -Infinity, tried: -Infinity, missed: 0, turn: 0, at: now() };
+      c = { code: '', link: '', drawn: '', how: { code: '', drawn: '' }, asked: -Infinity, looked: -Infinity, tried: -Infinity, missed: 0, turn: 0, place: '', at: now() };
       known.set(key, c);
       if (known.size > 60) known.delete(known.keys().next().value);
     }
@@ -109,21 +109,22 @@ function createClues({ now = Date.now, limit = LIMIT, log = null, over = () => f
     if (c.missed && now() - c.tried <= FRESH) return false;
     // Nothing known points to paying. What isn't fresh is gone now, whatever the new look brings: it may be about another button.
     if (now() - c.asked > FRESH) c.code = c.link = '';
-    if (now() - c.looked > FRESH) c.drawn = '';
+    if (now() - c.looked > FRESH || c.place !== key) c.drawn = '';
     let took = false, gone = false;
     const turn = ++c.turn;
     const place = { x: e.x, y: e.y, w: e.w, h: e.h }, sized = buttonSized(e, appOf(snap));
     const tell = (part, how, more) => { try { log?.({ part, how, when, ...more }); } catch { /* the look goes on */ } };
-    const own = () => !!b.takesScreen && !!over(place);
     const skip = !b.drawnOn ? 'no tool' : !sized ? 'size' : secretNear(snap, e) ? 'secret' : '';
-    const seen = now() - c.looked <= FRESH, asked = !b.about || now() - c.asked <= FRESH;
-    // Only for now: nothing is known about the picture, and the look right before the press decides.
-    const later = !skip && !seen && early && own();
-    const before = c.missed;
-    if (sized && (!asked || (!skip && !seen && !later))) miss(c);
+    // A look at one place says nothing about another, also when the same thing has moved there.
+    const seen = c.place === key && now() - c.looked <= FRESH, asked = !b.about || now() - c.asked <= FRESH;
+    // Set when Bubble's own window lies there before the question: nothing is known then, and the look right before the press decides.
+    let later = false;
+    // What couldn't be read lately gets one more try, not two: it is asked about anyway.
+    const before = unread(snap, e) ? c.missed : 0, tries = before ? 1 : 2;
+    if (sized && (!asked || (!skip && !seen))) miss(c);
 
     if (asked && b.about) tell('code', c.how.code, { ago: now() - c.asked });
-    for (let i = 0; !asked && i < 2; i++) {
+    for (let i = 0; !asked && i < tries; i++) {
       took = true;
       const from = now();
       let why = '';
@@ -140,41 +141,33 @@ function createClues({ now = Date.now, limit = LIMIT, log = null, over = () => f
 
     if (skip) tell('picture', c.how.drawn = skip, {});
     else if (seen) tell('picture', c.how.drawn, { ago: now() - c.looked });
-    else if (later) tell('picture', c.how.drawn = 'covered', { own: true });
-    else for (let i = 0; !gone && i < 2 && (!i || !pays()); i++) {
+    else for (let i = 0; !gone && !later && i < tries && (!i || !pays()); i++) {
       took = true;
       const from = now(), info = {}, more = i ? { again: true } : {};
-      if (own()) {
-        tell('picture', c.how.drawn = 'covered', { own: true, ...more });
-        if (!i) await sleep(150);
-        continue;
-      }
-      let late = false, how = 'time';
-      const lies = !!over(place);
+      let late = false, how = 'time', own = false;
       const job = Promise.resolve().then(() => b.drawnOn(place, info)).then((drawn) => {
         how = String(drawn || '').trim() ? 'words' : 'nothing';
         // What comes too late may be about another button by now. Only a sign of paying still counts.
         if (!late || paysIn('drawn', snap)(String(drawn || ''))) learn(c, snap, 'drawn', drawn);
-      }, (error) => { how = failed(error); }).then(() => {
+      }, (error) => { how = failed(error); own = !!error?.own; }).then(() => {
         if (!late) return;
         if (c.turn === turn) c.how.drawn = how;
-        tell('picture', how, { ms: now() - from, late: true, own: lies, ...info });
+        tell('picture', how, { ms: now() - from, late: true, own, ...info });
       });
       let timer;
       await Promise.race([job, new Promise((r) => { timer = setTimeout(() => r(late = true), limit); })]);
       clearTimeout(timer);
       if (late) how = 'time';
-      // Bubble's own window may have come over it meanwhile.
-      else if (how !== 'error' && own()) { how = 'covered'; c.drawn = paysIn('drawn', snap)(c.drawn) ? c.drawn : ''; }
       c.how.drawn = how;
-      tell('picture', how, { ms: now() - from, own: lies, ...more, ...info });
-      if (!NOT_READ.includes(how)) { if (how !== 'gone') c.looked = now(); break; }
-      if (how === 'covered' && !i) await sleep(150);
+      tell('picture', how, { ms: now() - from, own, ...more, ...info });
+      if (!NOT_READ.includes(how)) { if (how !== 'gone') { c.looked = now(); c.place = key; } break; }
+      later = early && own;
+      if (how === 'covered' && !i && !later) await sleep(150);
     }
     gone ||= c.how.drawn === 'gone';
     if (gone) { c.missed = before; done.delete(key); return true; } // whoever wants to press it finds out by itself
-    const unread = (b.about && NOT_READ.includes(c.how.code)) || (!skip && !later && NOT_READ.includes(c.how.drawn));
-    if (sized && !pays() && unread) miss(c);
+    const blank = (b.about && NOT_READ.includes(c.how.code)) || (!skip && !later && NOT_READ.includes(c.how.drawn));
+    if (sized && !pays() && blank) miss(c);
     // Not looked at now says nothing about what couldn't be read before.
     else c.missed = before && !pays() && (later || skip === 'secret') ? before : 0;
     c.tried = later ? -Infinity : now(); // at the press it is looked at anew
@@ -184,10 +177,28 @@ function createClues({ now = Date.now, limit = LIMIT, log = null, over = () => f
   /** Whether it was looked at and couldn't be read. */
   const unread = (snap, e) => { const c = known.get(keyOf(snap, e)); return !!c?.missed && now() - c.missed <= KEPT; };
 
+  /** The same thing at a new place or with a new size, as in a button that pulses. What points to paying or couldn't be read goes
+      with it; everything else counts only for the place where it was seen. True when it moved. */
+  function follow(was, old, snap, e) {
+    if (!applies(was, old) || !applies(snap, e) || old.role !== e.role || old.label !== e.label || (old.hint || '') !== (e.hint || '')) return false;
+    const [a, b] = [keyOf(was, old), keyOf(snap, e)];
+    if (a === b || Math.hypot(e.x - old.x, e.y - old.y) > 40) return false;
+    const c = known.get(a);
+    if (c && known.get(b) !== c) { known.set(b, c); c.asked = c.looked = c.tried = -Infinity; }
+    return true;
+  }
+  /** There was no time to look at it, or it has moved again: not read. */
+  function skip(b, snap, e, same = null) {
+    if (!b.drawnOn || !applies(snap, e) || !buttonSized(e, appOf(snap)) || secretNear(snap, e)) return;
+    const c = entry(keyOf(snap, e));
+    if (same) known.set(keyOf(same.snap, same.e), c);
+    if (!c.missed && (now() - c.looked > FRESH || c.place !== keyOf(snap, e))) miss(c);
+  }
+
   /** What the last look at it brought: {code, drawn}, see NOT_READ. */
   const how = (snap, e) => ({ ...known.get(keyOf(snap, e))?.how });
 
-  return { mark, study, stale, how, unread };
+  return { mark, study, stale, how, unread, follow, skip };
 }
 
 module.exports = { NOT_READ, applies, buttonSized, secretNear, joined, createClues };
