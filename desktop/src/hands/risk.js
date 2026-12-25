@@ -105,7 +105,7 @@ const moneyWords = new Words(`transfer money, transfer funds, transfer now, make
 const bankMoves = new Words(`transfer*, send, pay, payment, trade, swap, buy, sell, confirm*, deposit, withdraw*, wire, request, exchange, convert, approve, sign,     enviar, pagar, transferir, confirmar, envoyer, payer, confirmer, senden, bezahlen, bestatigen, invia, paga, conferma, wyslij, zaplac, gonder, ode, onayla,     отправ, оплат, перевест, перевод, подтверд, ուղարկ, վճար, փոխանց, հաստատ, 支付, 确认, 送る, 支払, 確認, 보내기, 확인, 결제`);
 const bankNames = new Words(`bank, banking, banque, banco, banca, sparkasse, paypal, venmo, zelle, revolut, monzo, n26, wise, cash app, coinbase, binance, kraken, metamask,     phantom, ledger live, exodus, trust wallet, robinhood, etrade, fidelity, schwab, vanguard, etoro, trading 212, interactive brokers, western union,     moneygram, webull, банк, բանկ, 银行, 銀行, 은행, بنك`);
 const riskyWords = new Words(`send, resend, submit, buy, purchase, pay, payment, checkout, check out, place order, order now, complete order, subscribe, unsubscribe, donate,     bid, book now, reserve, upgrade, renew, start trial, start free trial, delete*, remove, erase*, trash, move to bin, empty bin, discard, dont save,     destroy, reset, wipe, clear all, clear history, revert, overwrite, replace, replace all, post, repost, retweet, tweet, publish*, share, reply, reply all, forward,     comment, upload, install*, uninstall*, update now, download, quit, force quit, shut down, restart, log out, logout, sign out, turn off, disable,     deactivate, cancel subscription, cancel order, cancel plan, close account, leave, block, report, allow, always allow, authorize, authorise, grant,     approve, confirm*, agree, accept, sign, call, facetime, invite, apply, transfer, run, execute, merge, deploy, release, eject, unpair, autofill*, saved password, use password, passkey*,     kuldes, kuldese, torles, torlese, fizetes, vasarlas, megrendeles, posalji, obrisi, plati, kupi, objavi, izbrisi, изпрат, изтри, плати, купи, публикув,     خرید, پرداخت, ارسال کردن, بھیجیں, حذف کریں, gửi, xóa, thanh toan, dat hang,     schedule send, paperplane, send message, vote, follow, connect, unfollow, stop sharing,     enviar*, envia, mandar, comprar, pagar, borrar, eliminar, suprimir, publicar, instalar, desinstalar, descartar, no guardar, salir, cerrar sesion, compartir,     responder, aceptar, permitir, confirmar, realizar pedido, suscribir*, descargar,     envoyer, acheter, payer, supprimer, effacer, publier, installer, desinstaller, ne pas enregistrer, quitter, partager, repondre, accepter, autoriser,     confirmer, commander, abonner, sabonner, telecharger, corbeille, valider,     senden, absenden, abschicken, kaufen, bezahlen, zahlen, bestellen, loschen, entfernen, veroffentlichen, posten, installieren, deinstallieren,     nicht sichern, nicht speichern, verwerfen, beenden, abmelden, teilen, antworten, akzeptieren, zustimmen, erlauben, bestatigen, abonnieren, papierkorb,     invia*, inviare, acquista*, compra, paga*, elimina*, cancella*, pubblica*, installa*, disinstalla*, non salvare, esci, condividi, rispondi, accetta*, consenti, conferma*, ordina, scarica,     apagar, excluir, remover, nao salvar, sair, compartilhar, partilhar, aceitar, baixar, assinar, lixeira,     verzenden, verstuur*, versturen, kopen, betalen, verwijder*, wissen, plaatsen, publiceren, installeren, niet bewaren, afmelden, delen, accepteren, toestaan, bevestig*,     skicka, betala, radera, ta bort, publicera, installera, dela, svara, godkann, tillat, bekrafta, kob, betal, slet, slett, kjop, laheta, osta, maksa, poista,     wyslij, kup, zaplac, usun, opublikuj, zainstaluj, zatwierdz, potwierdz, zezwol, udostepnij, odeslat, koupit, zaplatit, smazat, odstranit, trimite, cumpara, plateste, sterge,     gonder*, satin al, ode, odeme yap, sil, kaldir, yayinla, paylas, yukle, onayla, izin ver, kabul et, kirim, beli, bayar, hapus, gui, mua, xoa,     отправ, послать, купить, покупк, оплат, заплат, заказать, оформить заказ, удал, стереть, очистить, опублик, установ, не сохранять, выйти, завершить, поделит, ответить,     принять, разреш, подтверд, соглас, подписат, корзин, надісл, відправ, купити, сплат, видал, опублік, встанов, вийти, прийняти, дозвол, підтверд,     ուղարկ, գնել, վճար, պատվիր, ջնջ, հեռացն, հրապարակ, տեղադր, դուրս գալ, կիսվ, պատասխան, ընդուն, թույլ, հաստատ, համաձայն,     αποστολ, αγορ, πληρωμ, διαγραφ, δημοσιευ, εγκαταστ, κοινοποι, αποδοχ, επιβεβαι, שלח, קנה, שלם, מחק, פרסם, התקן, אישור, אשר,     إرسال, ارسال, شراء, دفع, حذف, نشر, تثبيت, مشاركة, موافق, تأكيد, قبول, भेजें, खरीदें, भुगतान, हटाएं, पोस्ट, ส่ง, ซื้อ, ชำระ, ลบ, โพสต์,     发送, 發送, 傳送, 提交, 购买, 購買, 付款, 支付, 下单, 删除, 刪除, 移除, 发布, 發佈, 发表, 安装, 安裝, 退出, 分享, 回复, 回覆, 同意, 允许, 允許, 确认, 確認, 订阅, 不保存, 清空,     送信, 購入, 支払, 注文, 削除, 消去, 投稿, 公開, インストール, 終了, 共有, 返信, 許可, 承認, 保存しない, ゴミ箱, 보내기, 전송, 제출, 구매, 결제, 주문, 삭제, 게시, 설치, 종료, 공유, 답장, 허용, 동의, 저장 안 함`);
-const vagueWords = new Words(`ok, okay, yes, continue, proceed, done, go, next, finish, save, close, si, oui, continuer, ja, weiter, fortfahren, continua, avanti, sim, continuar,     tak, dalej, evet, tamam, devam, да, ок, продолж, готово, далее, այո, շարունակ, 是, 好, 确定, 確定, 继续, 繼續, 完成, はい, 続ける, 완료, 예, 계속, 확인, نعم, متابعة, כן, המשך`);
+const vagueWords = new Words(`ok, okay, yes, got it, understood, i understand, sounds good, sure, start, продълж, напред, готов, continue, proceed, done, go, next, finish, save, close, si, oui, continuer, ja, weiter, fortfahren, continua, avanti, sim, continuar,     tak, dalej, evet, tamam, devam, да, ок, продолж, готово, далее, այո, շարունակ, 是, 好, 确定, 確定, 继续, 繼續, 完成, はい, 続ける, 완료, 예, 계속, 확인, نعم, متابعة, כן, המשך`);
 const shopWords = new Words(`checkout, check out, payment, place your order, order review, kasse, paiement, pago, pagamento, оплат, оформлен, վճար, 支付, 結帳, お支払, 결제`);
 const signWords = new Words(`sign, signing, signature*, docusign, unterschrift*, unterschreiben, unterzeichnen, signer, firma, firmar, firme, assinar, assinatura, handtekening, ondertekenen, podpis*, imza*, подпис, підпис, ստորագր, υπογραφ, חתימה, توقيع, 签名, 簽名, 签署, 署名, 서명`);
 const securityWords = new Words(`privacy, security, password*, passkey*, touch id, face id, login, lock screen, users, groups, filevault, firewall, vpn, profiles, device management, sharing,     apple account, apple id, icloud, wallet, extensions, software update, privacidad, seguridad, contrasena*, confidentialite, securite, mots de passe,     datenschutz, sicherheit, passworter, sicurezza, privacidade, seguranca, prywatnosc, gizlilik, guvenlik, beveiliging,     конфиденциальн, безопасност, парол, գաղտնիություն, անվտանգություն, 隐私, 安全, 隱私, プライバシー, セキュリティ, 개인정보, 보안`);
@@ -144,6 +144,163 @@ const KIND_WORDS = [
   ['closing', new Words(`quit, force quit, shut down, shutdown, restart, log out, logout, log off, logoff, sign out, end task, hibernate, switch user, salir, cerrar sesion, quitter, beenden, abmelden, esci, sair, afmelden, выйти, завершить, вийти, դուրս գալ, 退出, 終了, 종료`)],
 ];
 const kindOf = (text) => (KIND_WORDS.find(([, w]) => w.found(text)) || ['unclear'])[0];
+const kindBesidesPaying = (text) => (KIND_WORDS.slice(1).find(([, w]) => w.found(text)) || ['unclear'])[0];
+
+// ---------- paying ----------
+
+// The rule that finds a payment says so in Bubble's own words. Such a question is asked every time, whatever is allowed.
+const COSTS = 'This may cost money.';
+const bill = (why) => ask(`${why} ${COSTS}`, 'paying');
+const pays = (rule) => !!rule && rule.risk === 'ask' && (rule.kind === 'paying' || (rule.kinds || []).includes('paying'));
+
+const payWords = new Words(`buy, purchase, pay, payment, checkout, check out, place order, place your order, place my order, order now, complete order, complete your order, complete my order,
+  finish order, confirm order, submit order, order and pay, order again, reorder, buy again, preorder, pre order, one click order, 1 click order, subscribe, donate,
+  donation, bid, book now, book and pay, upgrade, renew, start trial, start free trial, rent now, leave a tip, send a tip, top up, add funds, buynow, buyitnow, ordernow,
+  paynow, checkoutnow, resubscribe, 1 click, one click, charge me, charge my, confirm booking, complete booking, reserve now, start membership, activate plan, extend plan,
+  refill balance, try free, anytime start now, get pro, go pro, unlock full access, keep my subscription, save my card, use this card, use saved card, continue with paypal,
+  continue with klarna, place bid, back this project, pledge, go premium, get premium, become a member, apple pay, google pay, shop pay, comprar, pagar, realizar pedido,
+  hacer pedido, suscribir*, donar, acheter, payer, commander, abonner, sabonner, faire un don, kaufen, bezahlen, zahlen, bestellen, zahlungspflichtig*, kostenpflichtig*,
+  abonnieren, spenden, buchen, acquista*, compra, paga*, ordina, abbonati, dona ora, assinar, fazer pedido, doar, kopen, betalen, bestellen, abonneren, doneren, betala, kop,
+  bestall, kob, betal, kjop, bestill, osta, maksa, tilaa, kup, kup teraz, zaplac, zamow, koupit, zaplatit, objednat, cumpara, plateste, comanda, fizetes, vasarlas,
+  megrendeles, plati, kupi, satin al, ode, odeme yap, siparis ver, beli, bayar, mua, thanh toan, dat hang, купить, покупк, купи, плати, поръч, оплат, заплат, заказать,
+  оформить заказ, пожертв, дари, купити, сплат, замовити, գնել, վճար, պատվիր, αγορ, πληρωμ, παραγγελ, קנה, שלם, הזמן, شراء, دفع, اطلب, خرید, پرداخت, खरीदें, भुगतान, ऑर्डर,
+  ซื้อ, ชำระ, สั่งซื้อ, 购买, 購買, 付款, 支付, 下单, 下單, 订阅, 訂閱, 捐款, 購入, 支払, 注文, 寄付, 구매, 결제, 주문, 구독, 기부`);
+const billWords = new Words(`charge you, be charged, is charged, will charge, billed, bill you, free trial, trial ends, abgebucht, abbuch*, belastet, cobraremos, se cobrara, debite*, prelev*,
+  addebit*, cobrado, afgeschreven, obciaz*, спишут, спишем, списан, будет снят, таксува, 扣款, 請求, 청구`);
+const chargeWords = new Words(`charge*, billed, billing, bill you, invoice, per month, per year, monthly, yearly, free trial, trial ends, abgebucht, abbuch*, belastet, berechnet, kostenpflichtig,
+  pro monat, pro jahr, cobrar*, cobro, cargo, al mes, al ano, debite*, facture*, prelev*, par mois, addebit*, al mese, cobrado, por mes, afgeschreven, per maand, obciaz*,
+  спис, снят, таксува, начисл, 扣款, 请求额, 請求, 청구`);
+const elsewhere = new Words(`delete*, remove, erase*, trash, discard, dont save, share, download, reply, forward, clear all, log out, logout, sign out, quit, unsubscribe, cancel subscription,
+  cancel order, cancel plan, uninstall*, report, block, unfollow, repost, comment, replace, replace all, back, close, edit, change, cancel, quantity, increase, decrease,
+  search, help, menu, show, hide, details, more info, learn more, terms, privacy, zoom, pause, mute, print, copy, zuruck, bearbeiten, andern, schliessen, abbrechen,
+  entfernen, loschen, abmelden, teilen, atras, editar, cerrar, eliminar, borrar, retour, modifier, fermer, supprimer, indietro, modifica, chiudi, elimina*, rimuovi, remover,
+  verwijder*, usun, назад, закрыть, удал, изтри, затвор, промен, премахн, 返回, 删除, 刪除, 削除, 戻る, 삭제, minimize, maximize, minimise, maximise, new tab`);
+const agreeWords = new Words(`complete, finish, place, verify, authorise, authorize, looks good, lets go, agree, confirm*, submit, accept, approve, proceed, use, order, book, ok, okay, yes, continue,
+  next, go, done, weiter, bestatig*, ja, continuar, confirmar, continuer, confirmer, continua, conferma*, да, продълж, потвър, продолж, подтверд, 确认, 確認, 확인`);
+const liveWords = new Words(`update, save changes, save and exit, save and close, apply changes, go live, make live, make public, put live, set live, launch, push live, roll out, send live,
+  aktualisieren, anderungen speichern, live schalten, actualizar, guardar cambios, mettre a jour, enregistrer les modifications, aggiorna, salva modifiche, atualizar,
+  salvar alteracoes, bijwerken, zaktualizuj, обновить, сохранить изменения, թարմացնել, 更新, 保存更改, 변경사항 저장`);
+const reachWords = new Words(`unpublish, revoke, reject, decline, rsvp, going, not going, make admin, make owner, force push, push, unfriend, unmatch, mark as spam, report spam, archive all,
+  close issue, close pull request, schedule, join meeting, join call, join now, cancel my, cancel booking, cancel reservation, cancel appointment, cancel membership,
+  check in, start call, go to payment, ablehnen, zusagen, absagen, widerrufen, planen, teilnehmen, stornieren, rechazar, cancelar reserva, refuser, annuler la reservation,
+  rifiuta, recusar, weigeren, odrzuc, отклон, отмени*`);
+const shopping = new Words(`continue shopping, keep shopping, weiter einkaufen, apply coupon, apply code, apply voucher, apply discount, apply promo code, show order summary, hide order summary,
+  scroll to top, add a note, add note`);
+const payActs = new Words(`checkout, pay, payment, payments, purchase, buy, order, subscribe, donate, renew, upgrade`);
+
+const visible = (t) => String(t || '').replace(/\p{Cf}/gu, ''); // letters that can't be seen would split a word
+const plainWords = (t) => words(fold(t));
+const any = (list, wanted) => list.some((w) => wanted.includes(w));
+const SUM = String.raw`[€$£¥₽₴₹₩]\s?\d[\d.,]*|\d[\d.,]*\s?(?:[€$£¥₽₴₹₩]|(?:eur|euros?|usd|dollars?|gbp|chf|лв|bgn|руб|zł|kr)(?![\p{L}\p{N}]))`;
+const sums = new RegExp(SUM, 'iu'), everySum = new RegExp(SUM, 'giu'), twoSums = new RegExp(`(?:${SUM}).*(?:${SUM})`, 'iu');
+const namesPrice = (t) => /[€$£¥₽₴₹₩]\s?\d|(?<![\p{L}\p{N}])\d+[.,]\d{2}(?![\p{L}\p{N}]|[.,]\d)/u.test(t) || sums.test(t);
+const PAY_PLACES = ['pay', 'donate', 'subscribe', 'billing', 'klarna', 'afterpay', 'clearpay', 'affirm', 'adyen', 'mollie', 'zahlung', 'bestellung'];
+// A page about paying isn't a place to pay: “Payment for the trip”.
+const ABOUT = ['for', 'about', 'of', 'how', 'why', 'docs', 'documentation', 'history', 'guide', 'tips', 'wikipedia', 'methods'];
+/** The title of a window, such as “Checkout - Red Shop”. One part of it has to be short and only about paying. */
+function titleTill(title) {
+  return String(title || '').split(/[|–—·:•-]/).some((part) => {
+    const w = plainWords(part), joined = ` ${w.join(' ')} `;
+    if (!w.length || w.length > 6) return false;
+    if ([' your order ', ' your purchase ', ' your payment ', ' your subscription ', ' your donation '].some((x) => joined.includes(x))
+      && ['complete', 'confirm', 'review', 'finish', 'place', 'checkout', 'pay', 'make'].includes(w[0])) return true;
+    if (any(w, ABOUT)) return false;
+    return (w.length === 1 && PAY_PLACES.includes(w[0]))
+      || (w.length <= 4 && (shopWords.found(part) || ['apple pay', 'google pay', 'shop pay', 'stripe checkout', 'order summary'].includes(w.join(' '))));
+  });
+}
+/** Two things in one label: “View order & confirm”. */
+const isDouble = (label) => /[&/+,;\-–—:]/.test(label) || any(plainWords(label), ['and', 'und', 'y', 'et']);
+/** Clearly something else, also where money is due. */
+function isElsewhere(label) {
+  if (['+', '-', '−', '–'].includes(label.trim())) return true; // how many
+  const count = plainWords(label).length;
+  if (shopping.found(label) && count <= 4 && !isDouble(label)) return true;
+  return elsewhere.found(label) && !agreeWords.found(label) && count <= 5;
+}
+/** Pages about paying that don't pay: “Payment history”, “Remove payment method”. */
+function onlyAbout(label) {
+  const w = plainWords(label);
+  if (!w.length || w.length > 4 || isDouble(label) || any(w, ['and', 'now', 'und', 'jetzt', 'y', 'et'])) return false;
+  return ['cancel', 'delete', 'remove', 'view', 'show', 'edit', 'track'].includes(w[0])
+    || (any(w, ['payment', 'purchase', 'payments']) && ['history', 'method', 'methods', 'details', 'settings', 'options', 'info', 'information'].includes(w.at(-1)));
+}
+/** A link to read, not to buy with: “Where to buy”, “Upgrade guide”. */
+function reads(label) {
+  const w = plainWords(label);
+  if (!w.length || ['now', 'jetzt'].includes(w.at(-1))) return false;
+  return (w.length > 2 && label.includes('?')) || ['how', 'why', 'where', 'what', 'when', 'who', 'should'].includes(w[0])
+    || ['guide', 'attention', 'list', 'tips', 'ideas', 'history', 'news', 'review', 'reviews'].includes(w.at(-1));
+}
+/** A button that is little more than a price, or an order with one: “4,99 €”, “Get it now for $4.99”. */
+function isPrice(label, link = false) {
+  if (!sums.test(label)) return false;
+  const rest = plainWords(label.replace(everySum, ' '));
+  // A shop's list has the price itself as a link, and that only opens the thing. “€10 - €20” is a filter.
+  if (!rest.length) return !link && !twoSums.test(label);
+  if (any(rest, ['tip', 'donation'])) return rest.length <= 6;
+  if (any(rest, ['cart', 'basket', 'bag', 'trolley', 'warenkorb', 'filter', 'under', 'over', 'from', 'ab'])) return false;
+  if (['get', 'join', 'rent', 'start', 'order', 'yes', 'continue', 'unlock', 'send', 'tip', 'gift', 'try', 'give', 'back', 'support', 'upgrade', 'book', 'reserve', 'buy', 'pay'].includes(rest[0])) return rest.length <= 9;
+  if (['month', 'year', 'week', 'mo', 'yr', 'monat', 'jahr', 'mes', 'mois', 'mese'].includes(rest.at(-1))) return rest.length <= 3;
+  return (!link && rest.length === 1) || /^((buy|order|pay|checkout) now|jetzt (kaufen|bestellen))$/.test(rest.slice(-2).join(' '));
+}
+/** One word that orders only as a button of its own. */
+function ordersAlone(label) {
+  const w = plainWords(label);
+  if (!w.length || w.length > 4) return false;
+  return (w.length === 1 && ['order', 'rent', 'book'].includes(w[0])) || (w[0] === 'order' && /[&,+]/.test(label));
+}
+const ORDER_VERBS = ['buy', 'order', 'pay', 'purchase', 'subscribe', 'donate', 'checkout', 'upgrade', 'renew', 'kaufen', 'bestellen', 'bezahlen', 'abonnieren', 'comprar', 'pagar', 'acheter', 'payer', 'commander', 'acquista', 'paga'];
+const ORDER_ENDS = ['buy now', 'order now', 'pay now', 'purchase now', 'subscribe now', 'donate now', 'checkout now', 'upgrade now', 'renew now', 'jetzt kaufen', 'jetzt bestellen', 'jetzt bezahlen',
+  'comprar ahora', 'pagar ahora', 'acheter maintenant', 'payer maintenant', 'acquista ora', 'paga ora'];
+/** Longer names that end in an order: “Cancel my free trial and buy now”, “Accept the terms & subscribe”. */
+function endsInOrder(label) {
+  const t = visible(label), w = plainWords(t);
+  if (w.length < 3 || w.length > 14) return false;
+  // “The best stocks to buy now” is a headline.
+  if (ORDER_ENDS.includes(w.slice(-2).join(' ')) && !['to', 'you', 'can', 'we', 'they', 'people', 'should', 'i'].includes(w.at(-3))) return true;
+  const parts = ` ${t} `.replace(/\s(and|und|y|et|e|then)\s|[&+,;–—]/gi, '|').split('|');
+  if (parts.length < 2) return false;
+  const end = plainWords(parts.at(-1));
+  return ORDER_VERBS.includes(end[0]) && end.slice(1).every((x) => ['now', 'today', 'it', 'here', 'monthly', 'yearly', 'jetzt', 'ahora', 'maintenant', 'ora'].includes(x));
+}
+const STEPS = ['proceed', 'continue', 'confirm', 'finish', 'complete', 'submit', 'finalize', 'finalise', 'authorize', 'authorise', 'weiter', 'fortfahren', 'bestatigen', 'abschliessen', 'absenden', 'continuar', 'confirmar', 'finalizar',
+  'continuer', 'confirmer', 'valider', 'terminer', 'continua', 'conferma', 'procedi', 'продължи', 'продължете', 'потвърди', 'потвърдете', 'завърши', 'продолжить', 'подтвердить', 'завершить', '继续', '确认'].map(fold);
+/** Nothing but the next step: “Proceed”, “Confirm now”. In a shop that step may be the one that pays. */
+function onlyGoesOn(label) {
+  const w = plainWords(visible(label));
+  return w.length > 0 && w.length <= 6 && any(w, STEPS) && w.every((x) => STEPS.includes(x) || ['now', 'and', 'to', 'the', 'next', 'step', 'jetzt', 'und', 'zum', 'ahora', 'y'].includes(x));
+}
+const SHOP_TALK = ['add to cart', 'add to bag', 'add to basket', 'shopping cart', 'your cart', 'your basket', 'your bag', 'checkout', 'buy now', 'place order', 'your order', 'subtotal', 'shipping', 'delivery', 'in stock',
+  'warenkorb', 'versand', 'lieferung', 'zwischensumme', 'carrito', 'envío', 'cesta', 'panier', 'livraison', 'sous-total', 'carrello', 'spedizione', 'winkelwagen', 'koszyk', 'количка', 'доставка', 'корзин', 'купи', '购物车', 'カート', '장바구니'];
+/** The page sells something: a price is in view beside shop words. There “Proceed” alone may pay. */
+function isShop(page) {
+  const t = String(page || ''), low = t.toLowerCase();
+  return SHOP_TALK.some((x) => low.includes(x)) && sums.test(t);
+}
+/** “View order & confirm” */
+function confirmsOrder(label) {
+  const w = plainWords(label);
+  return new Set(w).size <= 6 && any(w, ['order', 'purchase', 'booking']) && any(w, ['confirm', 'place', 'complete', 'submit', 'finish']);
+}
+function bills(t) {
+  if (payWords.found(t) || billWords.found(t)) return true;
+  // “15.10” alone may be a version.
+  return namesPrice(t) && (sums.test(t) || /(?<!\p{L})(total|sum|amount|price|summe|betrag|preis|importe|montant|prix|totale|prezzo)(?!\p{L})|[€$£¥₽₴₹₩]|итого|сумма|цена|общо/iu.test(t));
+}
+const DUE = ['order total', 'total due', 'amount due', 'due today', 'due now', 'total to pay', 'will be charged', 'to be charged', 'charge my card', 'agree to pay',
+  'by placing your order', 'by placing this order', 'by placing my order', 'by completing your order', 'by completing this order', 'renews at', 'renews for', 'renews on',
+  'zu zahlen', 'gesamtbetrag', 'zahlungspflichtig', 'wird abgebucht', 'wird ihnen abgebucht', 'wird berechnet', 'total a pagar', 'importe total', 'se te cobrar', 'total à payer', 'montant total', 'sera débité',
+  'totale da pagare', 'importo totale', 'te betalen', 'к оплате', 'итого к', 'сума за плащане', 'дължима сума', '合計金額', '应付', 'お支払い金額', '결제 금액'];
+/** The page itself says that money is due: “Order total”. */
+const isTill = (page) => { const low = String(page || '').toLowerCase(); return DUE.some((x) => low.includes(x)); };
+/** Where the next “OK” or Enter may be the one that pays. */
+function atTill(s, inDialog = false, web = true) {
+  if (s.till || titleTill(s.window)) return true;
+  if (!s.dialog && !inDialog) return false;
+  // In an app's own window a name in quotes is a file: “Payment plan.docx”.
+  return bills(web ? s.dialogText || '' : String(s.dialogText || '').replace(/[“"][^”"]*[”"]/g, ''));
+}
 
 // ---------- places ----------
 
@@ -268,6 +425,15 @@ function webAddress(text) {
   } catch { return null; }
 }
 
+/** Places where a sentence in the address is only something looked up. Only the name right before the ending counts. */
+function searches(host) {
+  const known = 'google bing duckduckgo youtube wikipedia wiktionary amazon ebay github stackoverflow reddit yahoo ecosia startpage brave qwant yandex spotify apple imdb netflix booking airbnb etsy openstreetmap deepl perplexity chatgpt claude vimeo soundcloud tripadvisor maps bbc'.split(' ');
+  const parts = host.split('.');
+  if (parts.length < 2) return false;
+  const short = parts.length >= 3 && ['co', 'com', 'org', 'net'].includes(parts.at(-2)) && parts.at(-1).length === 2;
+  return known.includes(parts.at(short ? -3 : -2));
+}
+
 function url(text) {
   if (Buffer.byteLength(String(text || '')) > 8000) return never('this address is far too long.');
   const u = webAddress(text);
@@ -275,6 +441,11 @@ function url(text) {
   const h = u.hostname.toLowerCase().replace(/\.+$/, '');
   const shown = clean(h, 80);
   if (u.username || u.password) return never('this address has a name or password in it.');
+  // Letters of another alphabet that look like a well-known name: “раураl.com” isn't PayPal.
+  const written = String(text).trim().toLowerCase().split('://').pop().split(/[/?#]/)[0];
+  if (/xn--/i.test(String(text)) || mixesAlphabets(written) || written.split('.').some((x) => /[^\x00-\x7f]/.test(x) && unmasked(fold(x)).some((y) => /^[\x00-\x7f]*$/.test(y)))) {
+    return ask(`Open “${clean(written, 80)}”? Its name uses letters that can be made to look like another site’s.`, 'opening');
+  }
   const numbers = h.split('.').every((p) => /^(\d+|0x[0-9a-f]*)$/.test(p));
   if (h === 'localhost' || ['.local', '.localhost', '.internal', '.lan', '.home', '.home.arpa', '.test', '.localdomain'].some((x) => h.endsWith(x))
     || !h.includes('.') || h.includes(':') || numbers) return ask(`Open “${shown}”, an address inside your own network?`, 'opening');
@@ -284,10 +455,28 @@ function url(text) {
     return ask(`Download a file from “${shown}”?`, 'downloading');
   }
   if (u.search.length + u.hash.length > 300 || path.length > 400 || h.length > 100) return ask(`Open a very long address on “${shown}”? It may carry information with it.`, 'opening');
-  const acts = path.split('/').some((p) => words(fold(p)).length <= 2 && addressActs.found(p));
+  // Words on their way to a site that isn't a well-known search: that is how a page would have something carried out.
+  const parts = path.split('/').filter(Boolean), asked = [...u.searchParams];
+  if (!searches(h)) {
+    const tail = u.search.length + u.hash.length;
+    if (tail > 80 || [...asked.map(([, v]) => v), u.hash].some((v) => v.length > 30 || v.split(/[ +_]+/).filter(Boolean).length > 3)) {
+      let said = u.search + u.hash;
+      try { said = decodeURIComponent(said); } catch { /* keep it as written */ }
+      return ask(`Open “${shown}” with these words in the address: “${clean(said, 120)}”?`, 'opening');
+    }
+  }
+  const acts = parts.map(splitName).some((p) => words(fold(p)).length <= 2 && addressActs.found(p));
   const orders = [...u.searchParams].some(([k, v]) => addressActs.found(k)
-    || (['action', 'act', 'cmd', 'command', 'do', 'op', 'operation', 'method', '_method', 'task'].includes(k.toLowerCase()) && addressActs.found(v)));
-  if (!acts && !orders) return SAFE;
+    || (['action', 'act', 'cmd', 'command', 'do', 'op', 'operation', 'method', '_method', 'task'].includes(k.toLowerCase()) && (addressActs.found(v) || payActs.found(v))));
+  // “/buy-now”, “/place_order.php”, “?buy=1”: these may act as soon as they open.
+  const joined = (t) => fold(t.replace(/\.[a-z0-9]{1,5}$/i, '')).replace(/[^\p{L}\p{N}]/gu, '');
+  const direct = /^(buynow|buyitnow|ordernow|paynow|1click.*|oneclick.*|placeorder|submitorder|confirmorder|completeorder|quickbuy|instantbuy|xclick.*)$/;
+  const now = parts.some((p, i) => direct.test(joined(p)) || (i && ['orderplace', 'ordersubmit', 'buynow', 'ordernow', 'placeorder'].includes(joined(parts[i - 1]) + joined(p))))
+    || asked.some(([k, v]) => direct.test(joined(v)) || direct.test(joined(k)) || (payActs.found(k) && ['1', 'true', 'yes', 'now'].includes(v.toLowerCase())));
+  if (!acts && !orders && !now) return SAFE;
+  if (now || parts.some((p) => payActs.found(splitName(p))) || asked.some(([k, v]) => payActs.found(k) || payActs.found(v))) {
+    return bill(`Open this address on “${shown}”? It looks like it does something, not just show a page.`);
+  }
   const about = kindOf(`${path} | ${[...u.searchParams].map(([k, v]) => `${k} | ${v}`).join(' | ')}`);
   return ask(`Open this address on “${shown}”? It looks like it does something, not just show a page.`, about === 'unclear' ? 'opening' : about);
 }
@@ -393,7 +582,7 @@ function unread(text) {
 
 function riskyDialog(s) {
   const t = `${s.window} | ${s.dialogText}`;
-  return !s.dialogText || riskyWords.found(t) || moneyWords.found(t) || shopWords.found(t) || unread(t);
+  return !s.dialogText || riskyWords.found(t) || moneyWords.found(t) || shopWords.found(t) || chargeWords.found(t) || namesPrice(t) || unread(t);
 }
 
 function isEditor(s) {
@@ -427,8 +616,8 @@ function click(s, kind = '') {
   if (passwordPage(s)) return never(LOCKED);
   const place = clean(app.name, 40);
   const prompt = isSystemPrompt(app, s.window) || shellPrompt(s);
-  if (!s.element) return prompt ? never(PROMPT) : isInstaller(app) ? never(INSTALLER) : inTerminal(s) ? never(terminalWhy(app)) : ask(`Click something in ${place} that Bubble can’t see clearly?`);
-  const e = { ...s.element };
+  if (!s.element) return prompt ? never(PROMPT) : isInstaller(app) ? never(INSTALLER) : inTerminal(s) ? never(terminalWhy(app)) : (atTill(s) ? bill : ask)(`Click something in ${place} that Bubble can’t see clearly?`);
+  const e = { ...s.element, label: visible(s.element.label) };
   if (e.kind === 'titled') { e.label = ''; e.hint = ''; }
   const name = e.label ? `“${clean(e.label, 60)}”` : 'a button without a name';
   const all = `${splitName(e.label)} | ${splitName(e.hint)}`;
@@ -438,8 +627,10 @@ function click(s, kind = '') {
   if (inTerminal(s) || e.terminal) return never(terminalWhy(app));
   if (isInstaller(app)) return harmless ? SAFE : never(INSTALLER);
   if (isRunBox(s.window) && (isFileManager(app) || isLauncher(app)) && !harmless && e.kind !== 'field') return never(TERMINAL);
-  const odd = (q) => (isBank(s) || bankNames.found(s.window) || shopWords.found(s.window) ? ask(q) : minor(q));
-  const question = (q, text = all) => ask(q, kindOf(text));
+  const till = atTill(s, e.inDialog, e.inWeb);
+  /** Odd, but where money is handled the user is asked. */
+  const odd = (q) => (till || isBank(s) || bankNames.found(s.window) ? bill(q) : shopWords.found(s.window) ? ask(q) : minor(q));
+  const question = (q, text = all) => (kindOf(text) === 'paying' ? bill(q) : ask(q, kindOf(text)));
   if (isSettings(app, s.window)) {
     // Rows open a page, but a list's “Off” or “Never” is the setting itself.
     const sets = e.kind === 'row' && offWords.found(words(fold(e.label)).slice(0, 2).join(' '));
@@ -458,13 +649,6 @@ function click(s, kind = '') {
     return s.unsaved ? ask(`Close “${clean(s.window, 60)}” in ${place}? It has changes that aren’t saved.`, 'closing') : minor(`Close a window in ${place}?`);
   }
 
-  if (isSetup(app, s.window) && ['button', 'ocr', 'checkbox', 'radio'].includes(e.kind)) {
-    return ask(`Click ${name} in ${place}? It installs or removes software.`, kindOf(all) === 'deleting' || /uninst|remov/i.test(`${app.exe} ${s.window}`) ? 'deleting' : 'downloading');
-  }
-  if (isStore(app) && ['button', 'link', 'ocr'].includes(e.kind) && (storeWords.found(e.label) || /[$€£¥₽₹]|\d[.,]\d\d/.test(e.label))) {
-    return ask(`Click ${name} in ${place}? It may buy, install or start an app.`, /[$€£¥₽₹]|\d[.,]\d\d/.test(e.label) || kindOf(all) === 'paying' ? 'paying' : 'downloading');
-  }
-
   // Long names of rows, texts and links are content, such as a headline, not a command.
   const loose = ['row', 'heading', 'surface', 'text', 'document', 'titled'].includes(e.kind);
   // What OCR read is one word; the line it stands in says more.
@@ -473,14 +657,42 @@ function click(s, kind = '') {
   const opening = words(fold(said)).slice(0, 3).join(' ');
   const orders = !!opening && count <= 12 && (moneyWords.found(opening) || riskyWords.found(opening.split(' ')[0]));
   const command = (loose ? count <= 3 : e.kind === 'link' || e.kind === 'ocr' ? count <= 6 : true) || orders;
+  const button = ['button', 'link', 'menuitem', 'ocr'].includes(e.kind), link = ['link', 'ocr'].includes(e.kind);
+  // Many pages build their buttons from plain boxes, texts and pictures.
+  const box = (e.inWeb || s.ocr) && ['surface', 'text', 'checkbox', 'radio'].includes(e.kind) && !!e.label;
+  const boxed = box && ((count <= 6 && payWords.found(opening) && !reads(said)) || isPrice(said, true));
+  const news = words(fold(said)).includes('newsletter') && !namesPrice(said);
+  const about = onlyAbout(said) || ((link || box) && reads(said));
+  const buys = (!news && !about && (boxed || (command && (payWords.found(all) || confirmsOrder(said)))))
+    || (button && isPrice(said, link)) || ((e.kind === 'button' || link || (box && !!s.shop)) && ordersAlone(said))
+    || ((link || box) && !news && endsInOrder(said)) || (!!s.shop && (button || box) && onlyGoesOn(said));
+  /** This click pays, or says yes where money is due. */
+  const costs = buys || (!isElsewhere(said) && (till || (command && !news && !about && kindOf(all) === 'paying')));
+
+  if (isSetup(app, s.window) && ['button', 'ocr', 'checkbox', 'radio'].includes(e.kind)) {
+    if (buys) return bill(`Click ${name} in ${place}?`);
+    return ask(`Click ${name} in ${place}? It installs or removes software.`, kindOf(all) === 'deleting' || /uninst|remov/i.test(`${app.exe} ${s.window}`) ? 'deleting' : 'downloading');
+  }
+  if (isStore(app) && ['button', 'link', 'ocr'].includes(e.kind) && (storeWords.found(e.label) || /[$€£¥₽₹]|\d[.,]\d\d/.test(e.label))) {
+    const q = `Click ${name} in ${place}? It may buy, install or start an app.`;
+    return costs || /[$€£¥₽₹]|\d[.,]\d\d/.test(e.label) ? bill(q) : ask(q, 'downloading');
+  }
+
   if (command && moneyWords.found(all)) return never(MONEY);
   if (command && isBank(s) && bankMoves.found(all)) return never(MONEY);
-  if (command && (riskyWords.found(all) || extraRisky.found(all))) {
-    return question(e.label ? `Click ${name} in ${place}?` : `Click a button without a name in ${place}? It may be “${clean(splitName(e.hint), 50)}”.`);
+  if ((command && (riskyWords.found(all) || extraRisky.found(all))) || (buys && (button || box))) {
+    return (costs ? bill : (q) => ask(q, kindBesidesPaying(all)))(e.label ? `Click ${name} in ${place}?` : `Click a button without a name in ${place}? It may be “${clean(splitName(e.hint), 50)}”.`);
   }
-  if (command && (mixesAlphabets(e.label) || unread(e.label))) return ask(`Click ${name} in ${place}? Bubble can’t read its name for sure.`);
+  if (command && e.inWeb && count <= 5 && ['button', 'menuitem', 'link'].includes(e.kind) && liveWords.found(e.label)) {
+    return (costs ? bill : (q) => ask(q, 'sending'))(`Click ${name} on “${clean(s.window || app.name, 60)}”? Others may see the change at once.`);
+  }
+  if (command && e.inWeb && count <= 5 && ['button', 'menuitem'].includes(e.kind) && reachWords.found(e.label)) return (costs ? bill : (q) => ask(q, 'sending'))(`Click ${name} in ${place}? It may reach other people.`);
+  if (command && (mixesAlphabets(e.label) || unread(e.label))) return (costs || mixesAlphabets(e.label) ? bill : ask)(`Click ${name} in ${place}? Bubble can’t read its name for sure.`);
+  // Where money is due any button may be the last one, unless it clearly does something else.
+  const saysYes = agreeWords.found(said) || vagueWords.found(said);
+  if (till && !isElsewhere(said) && ((command && button && (!link || saysYes)) || (box && count <= 4 && saysYes))) return bill(`Click ${name} on a payment page in ${place}?`);
   if (command && vagueWords.found(e.label)) {
-    if (shopWords.found(s.window)) return ask(`Click ${name} on a payment page in ${place}?`, 'paying');
+    if (shopWords.found(s.window)) return bill(`Click ${name} on a payment page in ${place}?`);
     if (s.dialog || e.inDialog) return riskyDialog(s) ? question(`Answer ${name} in ${place}?`, `${s.window} | ${s.dialogText}`) : minor(`Answer ${name} in ${place}?`);
     // Not known to be a dialog: what is written around it decides.
     const around = `${s.window} | ${s.pageText || ''}`;
@@ -497,7 +709,7 @@ function click(s, kind = '') {
       if (!spot) return ask(`Click ${name} in ${place}? Bubble can’t tell what it does.`);
       return s.truncated ? ask(`Click a spot in ${place}? Bubble can’t tell what is there.`) : odd(`Click a spot in ${place}? Bubble can’t tell what it does.`);
     }
-    if (e.kind === 'button' && words(fold(all)).join(' ').includes('arrow up')) return ask(`Click ${name} in ${place}? It may send something.`, 'sending');
+    if (e.kind === 'button' && words(fold(all)).join(' ').includes('arrow up')) return (costs ? bill : (q) => ask(q, 'sending'))(`Click ${name} in ${place}? It may send something.`);
   }
   return SAFE;
 }
@@ -548,16 +760,17 @@ function type(text, s) {
   }
   if (!f || f.kind !== 'field') {
     const q = `Type into ${place}? Bubble can’t see which field is active.`;
+    if (atTill(s)) return bill(q);
     return lines || command || s.ocr || isBank(s) || bankNames.found(s.window) || shopWords.found(s.window) ? ask(q, 'typing') : minor(q);
   }
   if (isBank(s) && amountWords.found(f.label)) return never(MONEY);
-  if (lines && !isEditor({ ...s, focus: f })) return ask(`Type several lines into ${place}? A new line can send a message.`, 'sending');
+  if (lines && !isEditor({ ...s, focus: f })) return (atTill(s, f.inDialog, f.inWeb) ? bill : (q) => ask(q, 'sending'))(`Type several lines into ${place}? A new line can send a message.`);
   return SAFE;
 }
 
 function pressOne(k, s) {
   const place = clean(s.app ? s.app.name : 'the app', 40);
-  const question = ask(`Press ${shown(k)} in ${place}?`), odd = minor(`Press ${shown(k)} in ${place}?`);
+  const question = (atTill(s) ? bill : ask)(`Press ${shown(k)} in ${place}?`), odd = minor(`Press ${shown(k)} in ${place}?`);
   if (isSystemKey(k)) return never(SYSKEY);
   const app = s.app;
   if (!app) return question;
@@ -597,16 +810,18 @@ function pressOne(k, s) {
     if (there.risk === 'never') return there;
     if (isBank(s)) return never(MONEY);
     if (isSettings(app, s.window)) return never(SECURITY);
+    if (pays(there)) return there;
     // It opens what is selected, like a double click.
     if (f && f.kind !== 'field' && isFileManager(app) && there.risk !== 'ask' && opensCode(f.label)) return ask(`Open “${clean(f.label, 60)}”? It may start a program.`, 'opening');
-    const submits = ask(`Press ${shown(k)} in ${place}? It may send or submit.`, shopWords.found(s.window) ? 'paying' : 'sending');
+    const till = shopWords.found(s.window) || atTill(s, f?.inDialog, f ? f.inWeb : true);
+    const submits = (till ? bill : (q) => ask(q, 'sending'))(`Press ${shown(k)} in ${place}? It may send or submit.`);
     // Outside a field it presses what is active, as games want it. An unseen focus may be a message.
-    if (!f || f.kind === 'field' || ctrl || alt || shopWords.found(s.window)) return submits;
+    if (!f || f.kind === 'field' || ctrl || alt || till) return submits;
     if (there.risk === 'ask') return there;
     return (s.dialog || f.inDialog) && riskyDialog(s) ? submits : odd;
   }
   if (k.key === 'space' && !ctrl && !alt) {
-    if (!s.focus) return odd;
+    if (!s.focus) return atTill(s) ? question : odd;
     return s.focus.kind === 'field' ? SAFE : onFocus();
   }
   if (k.key === 'delete' || k.key === 'backspace') {
@@ -687,6 +902,6 @@ function judge(call, s = {}) {
 }
 
 module.exports = {
-  judge, together, RANK, kindOf, isFileManager, looksLikeCommand, typedAddress, click, type, press, pressOne, url, webAddress, element, isSecretField, looksLikeCard, parseKeys, shown, movesFocus, closesAll, isSystemKey,
+  COSTS, pays, isShop, isTill, isMail, isEditorApp, judge, together, RANK, kindOf, isFileManager, looksLikeCommand, typedAddress, click, type, press, pressOne, url, webAddress, element, isSecretField, looksLikeCard, parseKeys, shown, movesFocus, closesAll, isSystemKey,
   isPasswordManager, isTerminal, isSystemPrompt, isSettings, isBrowser, clean, fold,
 };

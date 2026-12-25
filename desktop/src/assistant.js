@@ -39,10 +39,13 @@ Safety
 
 const CONTROL = {
   question: 'Let Bubble control your computer?',
-  detail: 'Bubble will click and type for you in any app or website. Press Stop to stop it. It still asks before it buys, sends or deletes something, unless you choose “Always allow” there too.',
+  detail: 'Bubble will click and type for you in any app or website. Press Stop to stop it. It still asks before it sends or deletes something, unless you choose “Always allow” there too. Before paying it asks every time.',
 };
 // Questions the user can choose never to be asked again, by kind, as on the Mac. What Bubble never does is not a question.
-const KINDS = ['sending', 'paying', 'deleting', 'closing', 'opening', 'downloading', 'typing', 'unclear'];
+// Paying is not among them: that is asked every time, whatever is allowed.
+const KINDS = ['sending', 'deleting', 'closing', 'opening', 'downloading', 'typing', 'unclear'];
+/** Bubble's own words in every question about paying, from risk.js. */
+const { COSTS } = require('./hands/risk');
 /** The kind of a question from its own words, for hands that don't say. Paying comes before sending, deleting before closing. */
 function kindOf(question) {
   const q = question.toLowerCase();
@@ -157,8 +160,8 @@ class Assistant extends EventEmitter {
     this.emit('settings', this.settings);
   }
 
-  /** The user chose “Always allow” for this kind of question, or for everything. */
-  _covers(kind) { return this.settings.allowAll === true || (Array.isArray(this.settings.allowed) && this.settings.allowed.includes(kind)); }
+  /** The user chose “Always allow” for this kind of question, or for everything. Never for paying. */
+  _covers({ kind, pays }) { return !pays && (this.settings.allowAll === true || (Array.isArray(this.settings.allowed) && this.settings.allowed.includes(kind))); }
 
   shutDown() { this.stop(); }
 
@@ -209,6 +212,11 @@ class Assistant extends EventEmitter {
     let screen = null;
     try { screen = await within(this.limits.screen, t.abort.signal, () => this.hands.screenText(), null); } catch { /* no screen */ }
     this._check(t);
+    if (!screen) {
+      let why = '';
+      try { why = this.hands.trouble ? this.hands.trouble() : ''; } catch { /* no reason known */ }
+      if (why) notes.push(`[Bubble: the screen can't be read now: ${unposed(why).replace(/\]/g, ')')} If the request needs the screen, tell the user exactly this.]`);
+    }
     const words = [...notes, t.text].join('\n');
     return screen ? `<screen>\n${fencedScreen(String(screen))}\n</screen>\n\n${words}` : words;
   }
@@ -296,8 +304,10 @@ class Assistant extends EventEmitter {
     if (!v || !['safe', 'ask', 'control', 'never'].includes(v.risk)) return { risk: 'never', why: "I couldn't check that step." };
     const why = String(v.why || '');
     // A question about several kinds at once has no kind to remember: it is asked every time.
-    const mixed = v.always === false || v.kind === 'several';
-    return { risk: v.risk, why, kind: mixed ? null : KINDS.includes(v.kind) ? v.kind : kindOf(why) };
+    const kind = v.kind || kindOf(why);
+    const pays = v.pays === true || kind === 'paying' || why.includes(COSTS);
+    const mixed = v.always === false || kind === 'several';
+    return { risk: v.risk, why, pays, kind: mixed || pays ? null : KINDS.includes(kind) ? kind : 'unclear' };
   }
 
   /** One tool call: checked, asked about when needed, then run. Returns {text, isError, image}. */
@@ -370,7 +380,7 @@ class Assistant extends EventEmitter {
       return fail(`Bubble never does this: ${verdict.why} Tell the user they have to do it themselves.`);
     }
     if (verdict.risk === 'ask') {
-      if (!this._covers(verdict.kind) && !(await this._ask(t, 'action', verdict.why || 'Should I do this?', title, verdict.kind))) {
+      if (!this._covers(verdict) && !(await this._ask(t, 'action', verdict.why || 'Should I do this?', title, verdict.kind))) {
         t.refused.add(signature);
         t.refusal = 'Okay, I left it.';
         close('stopped');
@@ -378,7 +388,7 @@ class Assistant extends EventEmitter {
       }
       // The yes was for what the screen said then.
       const again = this._judge(call);
-      if (again.risk !== 'ask' || again.why !== verdict.why || again.kind !== verdict.kind || String(this.hands.describe(call)) !== title) return changed();
+      if (again.risk !== 'ask' || again.why !== verdict.why || again.kind !== verdict.kind || again.pays !== verdict.pays || String(this.hands.describe(call)) !== title) return changed();
     }
 
     this._check(t);

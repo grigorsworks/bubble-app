@@ -265,6 +265,50 @@ async function main() {
     Object.assign(settings, { allowAll: false, allowed: [], alwaysControl: false });
   });
 
+  await test('paying is asked every time, also with everything allowed, and offers no "always"', async () => {
+    const { COSTS } = require('../src/hands/risk');
+    let asked = 0;
+    for (const [kind, why] of [['paying', 'Click “Buy now”?'], ['sending', `Press Enter? ${COSTS}`], ['several', `Click? Send it? ${COSTS}`], [undefined, 'Send the payment?']]) {
+      Object.assign(settings, { allowAll: true, alwaysControl: true, allowed: ['paying', 'sending', 'several', 'unclear'] });
+      risks = { click: 'ask' }; kinds = { click: kind }; whys = { click: why };
+      for (let again = 0; again < 2; again++) {
+        script = [{ calls: [['click', { at: `${again}` }]] }, { text: 'Paid.' }];
+        assistant.send(chat, 'buy it');
+        await until(() => seen.ask.length === asked + 1);
+        assert.strictEqual(seen.ask[asked].always, false, why);
+        assert.strictEqual(ran.length, asked);
+        assistant.answer('always'); // Even this is only for once.
+        asked++;
+        await idle();
+      }
+    }
+    assert.strictEqual(ran.length, asked);
+    Object.assign(settings, { allowAll: false, allowed: [], alwaysControl: false });
+  });
+
+  await test('why the screen cannot be read reaches the AI', async () => {
+    const read = hands.screenText;
+    hands.screenText = async () => null;
+    hands.trouble = () => 'Install the package python3.';
+    script = [{ text: 'ok' }];
+    assistant.send(chat, 'what is on my screen');
+    await idle();
+    hands.screenText = read;
+    delete hands.trouble;
+    assert(requests.at(-1).body.messages.at(-1).content.includes("can't be read now: Install the package python3."));
+  });
+
+  await test('claude is found where installers put it, npm\'s real program before its .cmd', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'bubble-home-'));
+    const put = (...p) => { const f = path.join(home, ...p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); return f; };
+    const name = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    const local = put('.local', 'bin', name);
+    assert.strictEqual(cli.findClaude({ PATH: '' }, home), local);
+    const first = put('own', name);
+    assert.strictEqual(cli.findClaude({ PATH: path.dirname(first) }, home), first);
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
   await test('a question about several kinds is asked every time and never remembered', async () => {
     Object.assign(settings, { alwaysControl: true, allowed: ['deleting', 'sending'], allowAll: false });
     risks = { click: 'ask' }; kinds = { click: 'several' };

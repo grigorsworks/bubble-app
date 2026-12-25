@@ -262,3 +262,27 @@ test('one click on a file uses the mouse, never its own “open”', async () =>
   assert.ok(!(await go(h, call('click', { element: 1 }))).out.isError);
   assert.match(log[0], /^click /);
 });
+
+test('a shop page is recognised from what is in view, a mail about an order is not', () => {
+  const { scene } = require('../src/hands');
+  const e = (n, label, more = {}) => ({ n, role: 'Button', label, x: 0, y: n * 30, w: 90, h: 20, ...more });
+  const page = [e(1, 'Lamp'), e(2, '$24.99'), e(3, 'Add to cart'), e(4, 'Proceed')];
+  assert.deepStrictEqual([scene({ app: 'Google Chrome', exe: 'chrome', window: 'Lamps', elements: page }).shop, scene({ app: 'Outlook', exe: 'outlook', window: 'Inbox', elements: page }).shop], [true, false]);
+  assert.strictEqual(scene({ app: 'Google Chrome', exe: 'chrome', window: 'x', elements: [e(1, 'Order total', { offscreen: true })] }).till, false);
+  // Words from a picture: the line says what one word can't.
+  assert.strictEqual(scene({ app: 'Shop', window: 'x', ocr: true, elements: [e(1, 'Order', { role: 'ocr', hint: 'Order total $5' })] }).till, true);
+});
+test('a click on Proceed in a shop asks about money and can never be allowed for good', async () => {
+  const { createHands } = require('../src/hands');
+  const e = (n, label, role = 'Button') => ({ n, role, label, value: '', enabled: true, focused: false, secret: false, x: 10, y: n * 30, w: 90, h: 20 });
+  let clicks = 0;
+  const hands = createHands(() => ({ snapshot: async () => ({ app: 'Google Chrome', exe: 'chrome', pid: 5, window: 'Lamps', rect: { x: 0, y: 0, w: 500, h: 500 }, elements: [e(1, '$24.99', 'Text'), e(2, 'Add to cart'), e(3, 'Proceed')] }), press: async () => { clicks++; }, stop() {} }));
+  await hands.screenText();
+  const call = { id: 'a', name: 'click', arguments: { element: 3 } };
+  const v = hands.judge(call);
+  assert.deepStrictEqual([v.risk, v.pays, v.always, v.kind], ['ask', true, false, 'paying']);
+  assert.ok(!(await hands.run(call)).isError);
+  // Without a question before it, it isn't pressed.
+  assert.ok((await hands.run({ ...call, id: 'b' })).isError);
+  assert.strictEqual(clicks, 1);
+});

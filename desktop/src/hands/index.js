@@ -93,6 +93,9 @@ function scene(snap, raw) {
     .filter((e) => ['text', 'heading', 'titled', 'surface'].includes(risk.element(e, app).kind) && !rows.some((r) => r !== e && inside(r, center(e))))
     .map((e) => clean(e.label, 200)).filter(Boolean).join(' | ').slice(0, 4000);
   const title = String(snap.window || '');
+  // Everything in view, to tell a shop and a payment page. A letter or a file about an order is neither.
+  const page = risk.isMail(app) || risk.isEditorApp(app) || risk.isFileManager(app) ? ''
+    : [...new Set(snap.elements.filter((e) => !e.offscreen).map((e) => (e.role === 'ocr' && e.hint) || e.label).filter(Boolean))].join(' | ').slice(0, 20000);
   return {
     app,
     window: clean(title, 200),
@@ -105,6 +108,8 @@ function scene(snap, raw) {
     truncated: !!snap.truncated,
     secretOnScreen: snap.elements.some((e) => risk.element(e, app).secret),
     ocr: !!snap.ocr,
+    till: risk.isTill(page),
+    shop: risk.isShop(page),
     unsaved: /^\s*[*●•]|[*●•]\s*[-–—]|\bunsaved\b|\bmodified\b/i.test(title),
   };
 }
@@ -187,6 +192,7 @@ function createHands(makeBackend) {
   let backend = null;
   let shown = null; // the reading whose numbers the AI knows
   let stops = 0;
+  let trouble = ''; // why the last reading failed, in words for the user
   let queue = Promise.resolve();
   const judged = new Map(); // call id -> {args, risk, target, kinds, snap}
 
@@ -203,8 +209,10 @@ function createHands(makeBackend) {
     const result = queue.then(async () => {
       try {
         shown = await read();
+        trouble = '';
         return text(shown);
-      } catch {
+      } catch (e) {
+        trouble = clean((e && e.message) || '', 300);
         return null;
       }
     });
@@ -223,7 +231,7 @@ function createHands(makeBackend) {
     judged.set(call.id, { args: JSON.stringify(call.arguments || {}), risk: level, target, kinds: rule.kinds || [kind], snap: shown });
     // `control`: the one-time yes is needed too, also before an "ask" question.
     // `always`: whether “Always allow” may be offered. A question about several kinds of things is asked every time.
-    return { risk: level, why: rule.why, control: acts && level !== 'never', ...(kind ? { kind, always: kind !== 'several' } : {}) };
+    return { risk: level, why: rule.why, control: acts && level !== 'never', ...(kind ? { kind, always: kind !== 'several' && !risk.pays(rule), pays: risk.pays(rule) } : {}) };
   }
 
   function describe(call) {
@@ -516,7 +524,7 @@ function createHands(makeBackend) {
     backend?.stop();
   }
 
-  return { tools, screenText, judge, describe, run, stopEverything };
+  return { tools, screenText, trouble: () => trouble, judge, describe, run, stopEverything };
 }
 
 // ---------- development on a Mac: a made-up screen ----------
@@ -577,7 +585,7 @@ function withWords(linux, read = () => require('./ocr.js')) {
         const scale = png.readUInt32BE(16) / snap.frame.w || 1; // PNG width over window width (HiDPI)
         let n = (snap.elements || []).reduce((m, e) => Math.max(m, e.n), 0);
         const extra = found.filter((w) => w.text && w.confidence >= 60).slice(0, 300).map((w) => ({
-          n: ++n, role: 'ocr', label: w.text, value: '', enabled: true, focused: false, secret: false,
+          n: ++n, role: 'ocr', label: w.text, hint: secrets.length ? '' : String(w.line || '').slice(0, 300), value: '', enabled: true, focused: false, secret: false,
           x: Math.round(snap.frame.x + w.x / scale), y: Math.round(snap.frame.y + w.y / scale), w: Math.round(w.w / scale), h: Math.round(w.h / scale),
         })).filter((e) => !covered(e));
         if (!extra.length) return snap;
@@ -589,14 +597,21 @@ function withWords(linux, read = () => require('./ocr.js')) {
   };
 }
 
+/** main.js sets this: it keeps Bubble's own window out of the mouse's way while `work` runs. */
+let makeWay = (work) => work();
+const outOfTheWay = (b) => ({ ...b, clickAt: (...a) => makeWay(() => b.clickAt(...a)), scroll: (...a) => makeWay(() => b.scroll(...a)) });
+
+/** What this computer lacks, in plain words. Only Linux needs anything. */
+const missing = async () => (process.platform === 'linux' ? require('./linux.js').missing() : []);
+
 function platformBackend() {
-  if (process.platform === 'win32') return require('./win.js');
+  if (process.platform === 'win32') return outOfTheWay(require('./win.js'));
   if (process.platform === 'linux') {
     const linux = require('./linux.js');
     // Its scroll counts notches of the wheel, not pages.
-    return { ...linux, ...withWords(linux), scroll: (way, pages) => linux.scroll(way, Math.max(1, Math.round(pages * 5))) };
+    return outOfTheWay({ ...linux, ...withWords(linux), scroll: (way, pages) => linux.scroll(way, Math.max(1, Math.round(pages * 5))) });
   }
   return fakeBackend();
 }
 
-module.exports = { ...createHands(platformBackend), createHands, fakeBackend, places, withWords };
+module.exports = { ...createHands(platformBackend), createHands, fakeBackend, places, withWords, scene, ACTING, missing, setMakeWay: (f) => { makeWay = f; } };

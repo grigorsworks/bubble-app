@@ -59,7 +59,7 @@ async function recognize(png) {
           const text = (word.text || '').trim();
           if (!text) continue;
           const b = word.bbox;
-          out.push({ text, x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, confidence: Math.round(word.confidence) });
+          out.push({ text, line: (line.text || '').trim(), x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, confidence: Math.round(word.confidence) });
         }
       }
     }

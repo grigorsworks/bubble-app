@@ -204,3 +204,39 @@ test('kinds of questions', () => {
   assert.strictEqual(kind('open_url', { url: 'https://example.com/x.exe' }), 'downloading');
   assert.strictEqual(kind('type_text', { text: 'x' }, { ocr: true }), 'typing');
 });
+
+test('paying: always said, in the same words, in every way there is', () => {
+  const chromeAt = (window, more = {}) => ({ app: chrome, window, ...more });
+  const at = (label, s = {}, role = 'Button') => {
+    const scene = { app: chrome, window: 'Lamps - Google Chrome', ...s };
+    return r.judge({ name: 'click', arguments: {} }, { ...scene, element: el(role, label, {}, scene.app) });
+  };
+  const shop = { shop: true }, till = { till: true };
+  const money = [
+    ...['Buy now', 'Pay €12', 'Place order', 'Subscribe', 'Checkout', 'Rent $3.99', '4,99 €', 'Get it now for $4.99', 'Order', 'Book', 'View order & confirm', 'Kaufen', 'Zahlungspflichtig bestellen', 'Оплатить', '购买', 'В\u200buy now', 'B\u200buy now'].map((x) => [x, {}, 'Button']),
+    ...['Cancel my free trial and buy now', 'Accept the terms & subscribe', 'Start my trial and pay now'].flatMap((x) => [[x, {}, 'Hyperlink'], [x, {}, 'Group']]),
+    ...['Proceed', 'Confirm now', 'Continue', 'Proceed to the next step', 'Weiter'].flatMap((x) => [[x, shop, 'Button'], [x, shop, 'Group'], [x, till, 'Button'], [x, { window: 'Checkout - Red Shop' }, 'Button']]),
+    ['OK', till, 'Button'], ['Looks good', till, 'Button'], ['', till, 'Button'], ['', till, 'Pane'], ['Save my card', till, 'CheckBox'],
+    ['Yes', { dialog: true, dialogText: 'You will be charged $9.99 per month. | Yes | No' }, 'Button'],
+  ];
+  for (const [label, s, role] of money) {
+    const v = at(label, s, role);
+    assert.deepStrictEqual([v.risk, v.kind, r.pays(v), v.why.includes(r.COSTS)], ['ask', 'paying', true, true], `${label} (${role}) ${JSON.stringify(s)} ${JSON.stringify(v)}`);
+  }
+  const free = [
+    ['Proceed', {}, 'Button'], ['Next page', shop, 'Button'], ['Add to cart', shop, 'Button'], ['€10 - €20', shop, 'Button'], ['$24.99', shop, 'Hyperlink'], ['Where to buy', {}, 'Hyperlink'], ['Payment history', {}, 'Hyperlink'],
+    ['The ten best stocks for you to buy now', {}, 'Hyperlink'], ['Remove item', till, 'Button'], ['Edit', till, 'Button'], ['+', till, 'Button'], ['Subscribe to our newsletter', {}, 'Button'], ['Cancel', till, 'Button'],
+  ];
+  for (const [label, s, role] of free) assert.ok(!r.pays(at(label, s, role)), `${label} ${JSON.stringify(at(label, s, role))}`);
+  const press = (k, s, focus = null) => r.judge({ name: 'press_keys', arguments: { keys: k } }, { app: chrome, window: 'x', ...s, focus });
+  for (const v of [press('enter', till), press('enter', till, el('Edit', 'Name', {}, chrome)), press('space', till), press('alt+p', till), press('enter', {}, el('Button', 'Buy now', {}, chrome)), press('space', shop, el('Button', 'Proceed', {}, chrome)), press('delete enter', till),
+    r.judge({ name: 'type_text', arguments: { text: 'a' } }, chromeAt('x', till)), r.judge({ name: 'click', arguments: {} }, chromeAt('x', till))]) assert.ok(r.pays(v), JSON.stringify(v));
+  const open = (u) => r.judge({ name: 'open_url', arguments: { url: u } });
+  for (const u of ['https://shop.example/buy-now', 'https://shop.example/place_order.php', 'https://shop.example/x?buy=1', 'https://shop.example/x?a=buyNow', 'https://shop.example/checkout', 'https://shop.example/order/place']) assert.ok(r.pays(open(u)), u);
+  for (const u of ['https://www.google.com/search?q=where+can+i+buy+a+red+lamp+in+sofia', 'https://example.com/news/2026']) assert.strictEqual(open(u).risk, 'safe', u);
+  for (const u of ['https://evil.example/?q=my+private+words+from+the+screen', 'https://раураl.com/', 'https://xn--80ak6aa92e.com/']) assert.strictEqual(open(u).risk, 'ask', u);
+});
+test('a shop and a payment page are known by their words', () => {
+  assert.ok(r.isShop('Lamp | $24.99 | Add to cart') && !r.isShop('Add to cart') && !r.isShop('It cost $5'));
+  assert.ok(r.isTill('Order total | $24.99') && !r.isTill('A page about lamps'));
+});
