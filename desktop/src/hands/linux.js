@@ -593,12 +593,49 @@ async function openApp(name) {
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** Only looks: no window is brought to the front for it. */
+/** Everything directly on the screen, the topmost first, or null when that can't be read for sure. */
+async function onScreen() {
+  const list = await quiet('xwininfo', ['-root', '-children']);
+  const count = /^\s*(\d+) child(?:ren)?[:.]/m.exec(list || ''), root = /Root window id: (0x[0-9a-f]+)/i.exec(list || '');
+  if (!count || !root) return null;
+  const all = [...list.matchAll(/^\s+(0x[0-9a-f]+) .*\s(\d+)x(\d+)\+-?\d+\+-?\d+\s+\+(-?\d+)\+(-?\d+)\s*$/gim)]
+    .map((m) => ({ id: parseInt(m[1], 16), w: Number(m[2]), h: Number(m[3]), x: Number(m[4]), y: Number(m[5]) }));
+  return all.length === Number(count[1]) ? { root: parseInt(root[1], 16), all } : null;
+}
+
+/** Whether nothing lies over the window: other apps' windows, small videos, messages that pop up. Only then does a picture
+    of its place show that window alone. Bubble's own windows and the window's own menus don't count. */
+async function uncovered(win) {
+  const [seen, place] = [await onScreen(), await windowPlace(win.id)];
+  if (!seen || !place) return false;
+  // A window manager puts windows into frames; the frame is what lies on the screen.
+  let top = Number(win.id);
+  for (let i = 0; !seen.all.some((w) => w.id === top); i++) {
+    const parent = /Parent window id: (0x[0-9a-f]+)/i.exec((await quiet('xwininfo', ['-id', String(top), '-children'])) || '');
+    if (!parent || i > 8 || parseInt(parent[1], 16) === seen.root) return false;
+    top = parseInt(parent[1], 16);
+  }
+  for (const w of seen.all) {
+    if (w.id === top) return true;
+    if (w.x >= place.x + place.w || w.x + w.w <= place.x || w.y >= place.y + place.h || w.y + w.h <= place.y) continue;
+    const id = String(w.id), stats = await quiet('xwininfo', ['-id', id, '-stats']);
+    if (stats && (/Map State: IsUn/.test(stats) || /Class: InputOnly/.test(stats))) continue; // not to be seen
+    const inside = ((await quiet('xwininfo', ['-id', id, '-children'])) || '').match(/^\s*0x[0-9a-f]+/gim) || [];
+    const owners = await Promise.all([id, ...inside.slice(0, 10).map((x) => String(parseInt(x, 16)))].map(async (x) => Number(await quiet('xdotool', ['getwindowpid', x])) || 0));
+    if (!owners.some((pid) => pid && (pid === process.pid || pid === win.pid))) return false;
+  }
+  return false;
+}
+const COVERED = 'Something lies over that window, so Bubble took no picture. Bring the window to the front with nothing over it, then ask again.';
+
+/** Only looks: no window is brought to the front for it, and no other window may be in the picture. */
 async function capture() {
   const since = stops;
   const win = await findTarget();
   if (!lastSnapshot) await snapshot().catch(() => {});
-  const frame = lastSnapshot && lastSnapshot.frame;
+  // The rules were checked for the window that was read, so no other one is looked at.
+  if (win && lastSnapshot && lastSnapshot.windowId && lastSnapshot.windowId !== `x11:${win.id}`) throw new Error('Another window is in front now, so Bubble took no picture. Read the screen again.');
+  if (win && !(await uncovered(win))) throw new Error(onPath('xwininfo') ? COVERED : 'To look at a window, Bubble needs the package x11-utils.');
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'bubble-'));
   const file = path.join(dir, 'window.png');
   // Some take whatever window is in front, so it has to be the right one.
@@ -611,8 +648,6 @@ async function capture() {
     ['import', win ? ['-window', win.id, file] : null],
     ['scrot', front(['-u', file]) || (place && place.x >= 0 && place.y >= 0 ? ['-a', `${place.x},${place.y},${place.w},${place.h}`, file] : null)],
     ['gnome-screenshot', front(['-w', '-f', file])],
-    // grim needs the place of the window; without it, it is skipped.
-    ['grim', frame && !(frame.x === 0 && frame.y === 0) ? ['-g', `${frame.x},${frame.y} ${frame.w}x${frame.h}`, file] : null],
     ['spectacle', front(['-a', '-b', '-n', '-o', file])],
   ];
   try {
@@ -621,11 +656,15 @@ async function capture() {
       if (!args || !onPath(tool)) continue;
       await quiet(tool, args, { timeout: 10000 });
       const data = await fs.promises.readFile(file).catch(() => null);
-      if (data && data.subarray(0, 8).equals(PNG)) return data;
+      if (data && data.subarray(0, 8).equals(PNG)) {
+        // Something may have popped up in that moment.
+        if (win && !(await uncovered(win))) throw new Error(COVERED);
+        return data;
+      }
       await fs.promises.rm(file, { force: true });
     }
     throw new Error(isWayland()
-      ? 'Bubble cannot take a picture of the window. Install the package gnome-screenshot (GNOME), spectacle (KDE) or grim.'
+      ? 'Bubble cannot take a picture of the window. Install the package gnome-screenshot (GNOME) or spectacle (KDE).'
       : 'Bubble cannot take a picture of the window. Install the package imagemagick or scrot.');
   } finally {
     await fs.promises.rm(dir, { recursive: true, force: true });
@@ -661,7 +700,7 @@ async function missing() {
   }
   if (!onPath('gtk-launch') && !onPath('gio')) out.push('To open apps: the package libgtk-3-bin.');
   if (!onPath('xdg-open')) out.push('To open links: the package xdg-utils.');
-  if (!(isWayland() ? ['gnome-screenshot', 'grim', 'spectacle'] : ['import', 'scrot', 'gnome-screenshot', 'spectacle']).some(onPath)) out.push(`To look at pictures of a window: the package ${isWayland() ? 'gnome-screenshot' : 'imagemagick'}.`);
+  if (!(isWayland() ? ['gnome-screenshot', 'spectacle'] : ['import', 'scrot', 'gnome-screenshot', 'spectacle']).some(onPath)) out.push(`To look at pictures of a window: the package ${isWayland() ? 'gnome-screenshot' : 'imagemagick'}.`);
   return out;
 }
 

@@ -575,6 +575,8 @@ function withWords(linux, read = () => require('./ocr.js')) {
       words = new Set();
       const named = (snap.elements || []).filter((e) => e.label && String(e.label).trim()).length;
       if (named >= 5 || !snap.frame || !snap.frame.w) return snap;
+      const app = { name: snap.app || '', exe: snap.exe || '' };
+      if (risk.isPasswordManager(app) || risk.isSystemPrompt(app, snap.window)) return snap; // never looked at
       // Nothing that shows in a password field is read, not even from the picture.
       const secrets = (snap.elements || []).filter((e) => risk.element(e, { name: snap.app, exe: snap.exe }).secret);
       if (secrets.some((e) => !(e.w > 0 && e.h > 0))) return snap;

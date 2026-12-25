@@ -701,12 +701,9 @@ function Get-Picture($h) {
     $dc = $g.GetHdc()
     $ok = [Hands]::PrintWindow($h, $dc, 2)
     $g.ReleaseHdc($dc)
-    if (-not $ok) {
-        # A picture of the screen would show whatever lies on top, so only for the window in front.
-        if ([Hands]::GetForegroundWindow() -ne $h) { $g.Dispose(); $bmp.Dispose(); Stop-With 'no_picture' 'Windows gave no picture of that window.' }
-        $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
-    }
     $g.Dispose()
+    # A picture of the screen instead would also show whatever lies on top.
+    if (-not $ok) { $bmp.Dispose(); Stop-With 'no_picture' 'Windows gave no picture of that window.' }
     return @{ bitmap = $bmp; x = $r.Left; y = $r.Top; w = $w; h = $ht }
 }
 
@@ -788,7 +785,8 @@ function Get-Snapshot {
     }
 
     $ocrUsed = $false
-    if ($named -lt 5) {
+    # Password managers are never looked at.
+    if ($named -lt 5 -and "$app $exe" -notmatch 'password|bitwarden|keepass|lastpass|dashlane|enpass|keeper|roboform|(nord|proton) ?pass|credential|authenticator') {
         try {
             $secrets = @($records | Where-Object { $_['secret'] })
             foreach ($word in (Get-Words $h)) {
@@ -931,6 +929,8 @@ function Invoke-Request($req) {
         'capture' {
             $h = [Hands]::Front($self)
             if ($h -eq [IntPtr]::Zero) { Stop-With 'no_window' 'There is no app window to look at.' }
+            # The rules were checked for the window that was read.
+            if ($script:window -ne [IntPtr]::Zero -and $h -ne $script:window) { Stop-With 'not_front' 'Another window is in front now, so Bubble took no picture. Read the screen again.' }
             [Hands]::Reachable($h)
             if ([Hands]::GetForegroundWindow() -eq $h) { Test-Secret }
             $pic = Get-Picture $h

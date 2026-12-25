@@ -19,6 +19,9 @@ const linux = (els) => ({ pressed: [], async snapshot() { return { app: 'X', pid
   assert.deepEqual(s.elements.map((e) => e.label), ['Password', 'Login']);
   s = await withWords(linux([{ n: 1, role: 'edit', label: 'Password', secret: true }]), shown).snapshot();
   assert.equal(s.elements.length, 1);
+  // A password manager is never looked at.
+  b = linux([]); const plain = b.snapshot; b.snapshot = async () => ({ ...(await plain()), app: 'KeePassXC' });
+  s = await withWords(b, () => { throw new Error('reader must not be used'); }).snapshot(); assert.equal(s.ocr, undefined);
   w = withWords(linux([]), () => ({ words: async () => { throw new Error('broken'); } }));
   s = await w.snapshot(); assert.equal(s.elements.length, 0);
   if (process.platform !== 'win32') { await windowsHelper(); await linuxHelper(); }

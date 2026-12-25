@@ -27,7 +27,22 @@ test('Linux helper: hands the front back, and only looking never changes it', { 
   getactivewindow) /bin/cat "${active}";; getwindowpid) [ "$2" = 9 ] && echo ${process.pid} || echo "7$2";; getwindowname) echo "w$2";;
   *) echo "xdotool $*" >> "${log}";; esac`);
   script('xprop', `case "$2" in _NET*) echo '_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x4, 0x5, 0x7, 0x9';; 7) echo '_NET_WM_STATE(ATOM) = _NET_WM_STATE_ABOVE';; *) echo 'WM_CLASS(STRING) = "a", "A"';; esac`);
-  script('xwininfo', `printf '  Absolute upper-left X:  10\\n  Absolute upper-left Y:  20\\n  Width: 300\\n  Height: 200\\n'`);
+  // On the screen, topmost first: what `over` says, then the editor in its frame 0x50 and the older window in 0x40.
+  const over = path.join(dir, 'over');
+  const cover = (...lines) => fs.writeFileSync(over, `
+  Root window id: 0x1 (the root window) (has no name)
+  Parent window id: 0x0 (none)
+     ${lines.length + 2} children:
+${[...lines, '0x50 (has no name): ()  310x230+5+0  +5+0', '0x40 (has no name): ()  310x230+5+0  +5+0'].map((l) => `     ${l}`).join('\n')}
+`);
+  script('xwininfo', `case "$*" in
+  '-root -children') /bin/cat "${over}";;
+  '-id 5 -children') echo '  Parent window id: 0x50 (has no name)';;
+  '-id 4 -children') echo '  Parent window id: 0x40 (has no name)';;
+  *'112 -children') echo '     0x9 "Bubble": ()  1x1+0+0  +0+0';;
+  *'113 -stats') echo '  Map State: IsUnMapped';;
+  *-stats) echo '  Map State: IsViewable';;
+  *) printf '  Absolute upper-left X:  10\\n  Absolute upper-left Y:  20\\n  Width: 300\\n  Height: 200\\n';; esac`);
   script('scrot', `echo "scrot $*" >> "${log}"; for f; do :; done; printf '\\211PNG\\r\\n\\032\\n' > "$f"`);
   const old = { ...process.env };
   for (const k of ['WAYLAND_DISPLAY', 'XDG_SESSION_TYPE']) delete process.env[k];
@@ -38,12 +53,24 @@ test('Linux helper: hands the front back, and only looking never changes it', { 
     fs.writeFileSync(active, '9\n');
     assert.equal(await linux.handBack(), true);
     assert.equal(said(), 'xdotool windowactivate 5\n');
+    // Fine: Bubble's own pill (0x70), a hidden window (0x71), one beside it.
+    cover('0x70 (has no name): ()  220x116+50+0  +50+0', '0x71 "Hidden": ()  500x500+0+0  +0+0', '0x72 "Beside": ()  100x100+400+0  +400+0');
     await linux.capture();
     assert.match(said(), /^scrot -a 10,20,300,200 \S+\n$/);
+    // Not fine: a chat over a corner of it, or a list that can't be read whole. Nothing is taken then.
+    cover('0x73 "Chat with +5 friends": ("a" "A")  100x100+250+150  +250+150');
+    await assert.rejects(linux.capture(), /Something lies over/);
+    cover('0x72 "two\nlines": ()  100x100+400+0  +400+0', '0x74 "odd');
+    await assert.rejects(linux.capture(), /Something lies over/);
+    assert.equal(said(), '');
+    // Another window than the one that was read.
+    cover();
     fs.writeFileSync(active, '4\n');
     assert.equal(await linux.handBack(), false);
+    await assert.rejects(linux.capture(), /Something lies over/); // the editor lies over the older one
+    fs.writeFileSync(active, '5\n');
     await linux.capture();
     assert.match(said(), /^scrot -u \S+\n$/);
-    linux.stop();
-  } finally { process.env = old; fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    require('../src/hands/linux').stop(); process.env = old; fs.rmSync(dir, { recursive: true, force: true }); }
 });
