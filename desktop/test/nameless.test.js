@@ -88,6 +88,49 @@ test('after the look the window, the element and its place are read again', asyn
   assert.ok((await t.h.run(c)).isError); assert.strictEqual(acts(t.log).length, 0); assert.strictEqual(looks, 2);
 });
 
+test('an old look never speaks for a new button at the same place', async () => {
+  // Time passes between the look and the press.
+  let time = 0;
+  const clues = createClues({ now: () => time }), snap = { app: 'Google Chrome', exe: 'chrome', pid: 1, windowId: '9', elements: [el(2, '')] };
+  let code = 'next-button', drawn = 'Next', looks = 0;
+  const b = { about: async () => { looks++; return { code }; }, drawnOn: async () => drawn };
+  await clues.study(b, snap, snap.elements[0]);
+  assert.strictEqual(await clues.study(b, snap, snap.elements[0]), false);
+  [code, drawn] = ['p | x7', 'Buy now'];
+  time = 5000;
+  assert.strictEqual(await clues.study(b, snap, snap.elements[0]), true);
+  assert.deepStrictEqual([clues.mark(snap).elements[0].code, snap.elements[0].drawn, looks], ['p | x7', 'Buy now', 2]);
+  // What points to paying is kept, without another look: it is asked about anyway.
+  time = 60000; [code, drawn] = ['', ''];
+  assert.strictEqual(await clues.study(b, snap, snap.elements[0]), false);
+  assert.strictEqual(clues.mark(snap).elements[0].drawn, 'Buy now');
+
+  // Bubble's own press turns the page: the second one is looked at anew, at once.
+  for (const [way, c] of Object.entries({ places: call('click', { at: '160,220 160,220' }), keys: call('press_keys', { keys: 'enter enter' }) })) {
+    const t = shop({}, { code: 'next-button' }, 'Next');
+    t.s.elements[1].focused = true;
+    const turn = (what) => async () => { t.log.push(what); t.s.drawn = 'Buy now'; };
+    t.b.clickAt = turn('click'); t.b.keys = turn('keys');
+    assert.ok((await (await go(t, c)).run()).isError, way);
+    assert.strictEqual(acts(t.log).length, 1, way);
+  }
+  // And the next call.
+  const t = shop({}, { code: 'next-button' }, 'Next');
+  t.b.press = async () => { t.log.push('press'); t.s.drawn = 'Buy now'; };
+  await (await go(t, call('click', { element: 2 }))).run();
+  assert.strictEqual((await go(t, call('click', { element: 2 }, 'd'))).v.pays, true);
+});
+
+test('a sign from an icon font that is scrolled into view is looked at too', async () => {
+  const t = shop({}, { code: 'buy-now' });
+  t.s.elements[1] = el(2, '\ue001', { y: 1500, offscreen: true });
+  t.b.reveal = async () => { t.log.push('reveal'); t.s.elements[1] = el(2, '\ue001', { y: 500 }); };
+  const out = await (await go(t, call('click', { element: 2 }))).run();
+  assert.ok(out.isError, out.text); assert.deepStrictEqual(acts(t.log), []); assert.ok(t.log.includes('about 2'));
+  // After the next reading it is asked about.
+  assert.strictEqual((await go(t, call('click', { element: 2 }, 'd'))).v.pays, true);
+});
+
 test('Tab, then Return: the button that has the keyboard then is looked at', async () => {
   const t = shop({}, { code: 'buy-now' });
   t.b.keys = async (k) => { t.log.push(`keys ${k}`); t.s.elements[1].focused = true; };
@@ -124,8 +167,8 @@ test('a slow or broken look ends, what comes late still counts, and Stop ends it
   assert.ok(!clues.mark(snap).elements[0].drawn);
   give('Buy now'); await new Promise((r) => setImmediate(r));
   assert.strictEqual(clues.mark(snap).elements[0].drawn, 'Buy now');
-  // Clues only grow.
-  assert.strictEqual(joined(joined('buy-now', '', ' | '), 'icon', ' | '), 'icon | buy-now');
+  // A clue that points to paying stays, an old harmless name doesn't.
+  assert.strictEqual(joined(joined('buy-now | next', '', ' | ', (x) => x === 'buy-now'), 'icon', ' | ', (x) => x === 'buy-now'), 'icon | buy-now');
   const t = shop({}, () => new Promise((r) => setTimeout(() => r({ code: 'icon7', whole: true }), 60)));
   await t.h.screenText();
   const c = call('click', { element: 2 });
@@ -138,6 +181,17 @@ test('a slow or broken look ends, what comes late still counts, and Stop ends it
 test('a shop is still a shop when its price is scrolled away', () => {
   const snap = (off) => ({ app: 'Google Chrome', exe: 'chrome', window: 'Lamps', elements: [el(1, 'Add to cart', { offscreen: off }), el(2, '')] });
   assert.deepStrictEqual([scene(snap(true)).shop, scene(snap(false)).shop, scene({ ...snap(true), elements: [el(2, '')] }).shop], [true, true, false]);
+});
+
+test('a screen that is slow to read and a look that fails don’t block a harmless button', async () => {
+  const t = shop({}, () => { throw new Error('too slow'); }, 'Hills');
+  await t.h.screenText();
+  const c = call('click', { element: 2 });
+  t.h.judge(c);
+  const read = t.b.snapshot;
+  t.b.snapshot = async () => { await new Promise((r) => setTimeout(r, 2100)); return read(); };
+  const out = await t.h.run(c);
+  assert.ok(!out.isError, out.text); assert.strictEqual(t.log.filter((l) => /^about/.test(l)).length, 1);
 });
 
 test('Linux: only the button’s part of the picture is read', async () => {

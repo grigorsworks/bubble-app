@@ -253,7 +253,7 @@ function createHands(makeBackend) {
           if (over()) return;
           const far = (e) => Math.hypot(e.x - old.x, e.y - old.y);
           const e = snap.elements.filter((x) => like(x, old) && far(x) <= 40).sort((x, y) => far(x) - far(y))[0];
-          if (e) await clues.study(be(), snap, e, { snap: before, e: old });
+          if (e) await clues.study(be(), snap, e, { same: { snap: before, e: old } });
         }
       } finally { signal?.removeEventListener('abort', onAbort); }
     }).catch(() => {}); // the look right before the press decides
@@ -348,6 +348,7 @@ function createHands(makeBackend) {
       if (took === true) throw new Halt(TOOK_OVER + soFar + ' Ask before going on.');
       sent++;
       halted();
+      clues.stale();
     };
     /** Actions go to the app the AI saw, and `exact` ones to the very window. */
     const fresh = async (exact = false) => {
@@ -361,8 +362,9 @@ function createHands(makeBackend) {
     /** What `find` gives, with all that can be known about it when it has no name. Looking takes a moment, so after it the
         front window, the element and its place are read again. */
     const known = async (snap, find, exact) => {
+      const done = new Set();
       let e = find(snap);
-      for (let i = 0; await clues.study(b, snap, e); i++) {
+      for (let i = 0; await clues.study(b, snap, e, { done }); i++) {
         if (i > 2) throw new Halt('Not done: the screen keeps changing. Read the screen again.');
         halted();
         snap = await fresh(exact);
@@ -405,8 +407,7 @@ function createHands(makeBackend) {
       await untouched();
       if (await b.reveal(e.n) === false) throw new Halt(`“${name}” is off the screen and could not be scrolled into view. Scroll to it and read the screen again.`);
       await sleep(120);
-      snap = await fresh(true);
-      e = again(snap, n, true);
+      ({ snap, e } = await known(await fresh(true), (now) => again(now, n, true), true));
       const rect = snap.rect || snap.frame;
       if (e.offscreen || (rect && rect.w > 0 && e.w > 0 && !inside(rect, center(e)))) throw new Halt(`“${name}” is still off the screen. Scroll to it and read the screen again.`);
       return { snap, e, judge };

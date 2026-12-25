@@ -82,7 +82,7 @@ function ask(cmd, data = {}) {
 
 function run(file, args, { timeout = 8000, encoding = 'utf8', input } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile(file, args, { timeout, encoding, maxBuffer: 4 * 1024 * 1024, env: cleanEnv() }, (err, stdout, stderr) => {
+    const child = execFile(file, args, { timeout, killSignal: 'SIGKILL', encoding, maxBuffer: 4 * 1024 * 1024, env: cleanEnv() }, (err, stdout, stderr) => {
       running.delete(child);
       if (!err) return resolve(stdout);
       return reject(Object.assign(new Error(String(stderr || err.message).trim().slice(0, 300)), { code: err.code, killed: !!(err.killed || err.signal) }));
