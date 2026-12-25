@@ -7,9 +7,14 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { start, textOf, lastResult, element } from './fake-ai.mjs';
 
 const WIN = process.platform === 'win32';
+// Set by ci/wayland.sh, to the name of the desktop it started: only a few measurements run then.
+const WAYLAND = process.env.BUBBLE_WAYLAND || '';
+const { findClaude, ARGUMENTS } = createRequire(import.meta.url)('../src/brain/cli.js');
+const CLAUDE_VERSION = '2.1.358';
 // A test window would take the front on somebody's Mac: this runs on GitHub's computers.
 if (process.platform === 'darwin') { console.log('Not run on a Mac: it opens windows. Start the GitHub workflow instead.'); process.exit(2); }
 const SOURCE = process.env.BUBBLE_FROM_SOURCE === '1';
@@ -32,7 +37,8 @@ function picture(name) {
   const file = path.join(proof, `${String(++pictures).padStart(2, '0')}-${name.replace(/\W+/g, '-')}.png`);
   if (WIN) {
     spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $i.Save('${file.replace(/'/g, "''")}')`], { timeout: 30000, windowsHide: true });
-  } else if (process.platform === 'linux') spawnSync('import', ['-window', 'root', file], { timeout: 30000 });
+  } else if (WAYLAND) spawnSync('gnome-screenshot', ['-f', file], { timeout: 15000 });
+  else if (process.platform === 'linux') spawnSync('import', ['-window', 'root', file], { timeout: 30000 });
 }
 function launch(file, args = [], name = 'other', env = process.env) {
   const log = fs.openSync(path.join(proof, `${name}.log`), 'a');
@@ -273,6 +279,177 @@ function front() {
 // What the app says when a browser doesn't show its page.
 const CANNOT_READ = /[^\n]*can(?:’|'|no)t read[^\n]*/i;
 
+// ---------- the real Claude Code, without an account ----------
+/** Visible console windows that appear from now on (Windows). Resolves to a function that ends the watch. */
+async function watchConsoles(folder) {
+  const script = path.join(folder, 'consoles.ps1');
+  fs.writeFileSync(script, `Add-Type @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class C {
+  delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+  public static List<string> Consoles() {
+    var r = new List<string>();
+    EnumWindows((h, l) => {
+      var s = new StringBuilder(256); GetClassNameW(h, s, 256); var c = s.ToString();
+      if (IsWindowVisible(h) && (c == "ConsoleWindowClass" || c == "CASCADIA_HOSTING_WINDOW_CLASS")) r.Add(c + " " + h);
+      return true;
+    }, IntPtr.Zero);
+    return r;
+  }
+}
+'@
+$before = @([C]::Consoles())
+'ready'
+while ($true) { foreach ($w in [C]::Consoles()) { if ($before -notcontains $w) { $w } }; Start-Sleep -Milliseconds 50 }
+`);
+  const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  others.push(child);
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (d) => { out += d; });
+  await until('the watch for black windows', () => out.includes('ready'), 60000);
+  return () => { end(child); return [...new Set(out.split(/\r?\n/).filter((l) => l && l !== 'ready'))]; };
+}
+
+const clickText = async (selector, text) => {
+  await until(`“${text}”`, () => page.run(`(() => { const b = [...document.querySelectorAll(${q(selector)})].find((x) => x.textContent.trim() === ${q(text)}); b?.click(); return !!b; })()`), 10000);
+  await sleep(700);
+};
+
+async function claudeSteps(work) {
+  let file = '';
+  await step(`Real Claude Code ${CLAUDE_VERSION}, no account: installed`, async () => {
+    if (!process.env.GITHUB_ACTIONS) return 'skipped: only on GitHub';
+    must(!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN && !process.env.CLAUDE_CODE_OAUTH_TOKEN, 'a key or token is in the environment');
+    // Anthropic's own installer, as on https://code.claude.com/docs/en/setup
+    const r = WIN
+      ? spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `& ([scriptblock]::Create((irm https://claude.ai/install.ps1))) ${CLAUDE_VERSION}`], { encoding: 'utf8', timeout: 240000, windowsHide: true })
+      : spawnSync('bash', ['-c', `set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_VERSION}`], { encoding: 'utf8', timeout: 240000 });
+    fs.writeFileSync(path.join(proof, 'claude-install.log'), `${r.stdout}\n${r.stderr}`);
+    must(r.status === 0, `the installer ended with ${r.status}: ${`${r.stdout} ${r.stderr}`.slice(-300)}`);
+    file = findClaude() || '';
+    must(file, 'Bubble’s own search does not find it');
+    const version = spawnSync(file, ['--version'], { encoding: 'utf8', timeout: 60000, windowsHide: true }).stdout.trim();
+    return `${version}; found at ${file.replace(os.homedir(), '~')}`;
+  }, 330000);
+  if (!file) return;
+  // Bubble throws the program's error words away, so it is started here once with Bubble's options.
+  await step('Real Claude Code takes Bubble’s start options', async () => {
+    const lines = [
+      { type: 'control_request', request_id: 'init', request: { subtype: 'initialize', systemPrompt: ['You are Bubble.'] } },
+      { type: 'user', message: { role: 'user', content: 'hello' }, parent_tool_use_id: null },
+    ].map((l) => JSON.stringify(l)).join('\n') + '\n';
+    const r = spawnSync(file, ARGUMENTS, { input: lines, encoding: 'utf8', timeout: 90000, cwd: os.tmpdir(), windowsHide: true });
+    fs.writeFileSync(path.join(proof, 'claude-direct.log'), `ended: ${r.status ?? r.signal}\n--- stderr\n${r.stderr}\n--- stdout\n${r.stdout}`);
+    console.log(fs.readFileSync(path.join(proof, 'claude-direct.log'), 'utf8').slice(0, 4000));
+    const result = String(r.stdout).split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((m) => m?.type === 'result');
+    must(result, `no result (ended ${r.status ?? r.signal}). It says: ${String(r.stderr || r.stdout).slice(0, 400)}`);
+    return `it answers: ${String(result.result || (result.errors || []).join(' ')).slice(0, 200)}`;
+  }, 120000);
+  await step('Real Claude Code chosen in Settings: “hello” says it isn’t signed in', async () => {
+    await page.run(`window.bubble.close()`);
+    await sleep(1000);
+    await ui.open();
+    await sleep(1500);
+    await page.run(`document.querySelector('#settings-row').click()`);
+    await clickText('#list button', 'AI & apps');
+    await clickText('.segmented button', 'CLI');
+    must((await ui.shown()).includes('Installed'), 'Settings says Claude Code is not found');
+    await clickText('.card button', 'Make default');
+    must(await page.run(`window.bubble.settings.get().then((s) => s.connection)`) === 'cli', 'it was not made the default');
+    const stopWatch = WIN ? await watchConsoles(work) : null;
+    let windows = [], took = 0;
+    try {
+      const from = Date.now();
+      await ui.say('hello');
+      await until('“Claude isn’t signed in”', async () => (await ui.shown()).includes("Claude isn't signed in on this computer"), 90000)
+        .catch(async (e) => { throw new Error(`${e.message}. The window shows: ${(await ui.shown()).slice(-300)}`); });
+      took = Math.round((Date.now() - from) / 1000);
+    } finally { if (stopWatch) windows = stopWatch(); }
+    must(!windows.length, `a black window appeared: ${windows.join(', ')}`);
+    must(took <= 60, `it took ${took} s`);
+    return `after ${took} s${WIN ? '; no console window seen' : ''}`;
+  }, 200000);
+  await ui.set('connection', 'api').catch(() => {});
+}
+
+// ---------- Wayland: a measurement ----------
+// Red only when Bubble says it did something that didn't happen. "Can't" is a result.
+async function waylandSteps(work) {
+  await step('Start and show the window', async () => {
+    await startApp();
+    await ui.open();
+    return WAYLAND;
+  });
+  await step('What Bubble says at the start', async () => {
+    await sleep(2000);
+    const lacks = await page.run(`window.bubble.lacks().then((s) => s.lacks)`);
+    const shown = await ui.shown();
+    fs.writeFileSync(path.join(proof, 'start.txt'), `${shown}\n--- missing\n${JSON.stringify(lacks, null, 1)}`);
+    return `missing: ${[].concat(lacks || []).join(' ') || 'nothing'} | the window says: ${shown.replace(/\s+/g, ' ').slice(0, 200)}`;
+  });
+  await ui.set('provider', 'custom').catch(() => {});
+  await ui.set('models', { custom: 'pretend' }).catch(() => {});
+  await ui.set('baseUrl', `${fake.url}/v1`).catch(() => {});
+  await ui.set('allowAll', true).catch(() => {});
+
+  const notes = path.join(work, 'wayland.txt');
+  fs.writeFileSync(notes, 'Bubble reading test 4711\n');
+  const editor = launch('mousepad', [notes], 'editor', { ...process.env, GDK_BACKEND: 'wayland' });
+  others.push(editor);
+  await sleep(6000);
+  const ask = async (calls, sentence) => {
+    const results = [];
+    fake.script = [...calls.map((call, i) => (m) => { if (i) results.push(lastResult(m)); const c = call(m); return c ? { calls: [c] } : { text: 'No.' }; }),
+      (m) => { results.push(lastResult(m)); return { text: 'OK.' }; }];
+    await ui.say(sentence);
+    await follow(() => 'Yes', 90000);
+    return results;
+  };
+  await step('Reading the editor', async () => {
+    const [got = ''] = await ask([() => ['read_screen', {}]], 'Read this window.');
+    fs.writeFileSync(path.join(proof, 'screen-editor.txt'), got);
+    return got.includes('4711') ? 'read' : `not read: ${got.slice(0, 200)}`;
+  });
+  await step('Typing into the editor', async () => {
+    const results = await ask([
+      () => ['read_screen', {}],
+      (m) => { const n = Number(lastResult(m).match(/^(\d+) field\b/m)?.[1]); return ['type_text', n ? { element: n, text: ' wayland 815' } : { text: ' wayland 815' }]; },
+      () => ['read_screen', {}],
+    ], 'Type into this window.');
+    const [before = '', said = '', after = ''] = results;
+    const claimed = /^Typed/.test(said);
+    if (claimed && before.includes('4711')) must(after.includes('wayland 815'), `it says “${said.slice(0, 80)}”, but the text is not there`);
+    if (!claimed) return `can’t: ${said.slice(0, 200)}`;
+    return after.includes('wayland 815') ? 'typed, and it is there' : 'it says it typed; the window can’t be read, so this is not checked';
+  });
+  end(editor);
+  await step('A click in the browser', async () => {
+    const profile = fs.mkdtempSync(path.join(work, 'browser-'));
+    const child = launch('google-chrome', ['--ozone-platform=wayland', '--force-renderer-accessibility', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, `--app=${fake.url}/lamps`], 'browser');
+    others.push(child);
+    await sleep(8000);
+    try {
+      let found = null;
+      const before = fake.log.length;
+      const results = await ask([
+        () => ['read_screen', {}],
+        (m) => { found = element(m, 'button', 'Add to cart'); return found && ['click', { element: found }]; },
+      ], 'Click Add to cart.');
+      await sleep(2000);
+      if (!found) return `can’t: the button was not in the screen text: ${String(results[0]).slice(0, 200)}`;
+      const said = results[1] || '';
+      const happened = fake.log.slice(before).includes('CLICK Add to cart');
+      if (/^Clicked/.test(said)) must(happened, `it says “${said.slice(0, 80)}”, but the page saw no click`);
+      return happened ? 'clicked, and the page saw it' : `can’t: ${said.slice(0, 200)}`;
+    } finally { end(child); }
+  });
+  await page.run(`window.bubble.quit()`).catch(() => {});
+}
+
 // ---------- the steps ----------
 const must = (ok, why) => { if (!ok) throw new Error(why); };
 const requestsSince = (n) => fake.requests.slice(n);
@@ -302,6 +479,7 @@ async function main() {
     exe = await until('Bubble.exe', () => fs.readdirSync(base).map((d) => path.join(base, d, 'Bubble.exe')).find((f) => fs.existsSync(f)), 60000);
     return exe.replace(process.env.LOCALAPPDATA, '%LOCALAPPDATA%');
   }, 300000);
+  if (WAYLAND) return waylandSteps(work);
   await step('Start and show the window', async () => {
     await startApp();
     must((await page.run(`!!document.querySelector('#logo')`)), 'no logo in the window');
@@ -702,6 +880,7 @@ async function main() {
     must(!fake.requests.some((r) => r.headers.authorization || r.headers['x-api-key']), 'a key header was sent to the server');
     must(!JSON.stringify(fake.requests.map((r) => r.messages.filter((m) => m.role === 'tool'))).includes('not-a-real-password'), 'the password was read back');
   });
+  await claudeSteps(work); // last, so that it can't disturb the others
   await step('Quit', async () => {
     await page.run(`window.bubble.quit()`).catch(() => {});
     await until('the app to end', () => app.exitCode !== null || app.signalCode, 30000);
@@ -782,7 +961,7 @@ function finish() {
     fake.close();
   }
   const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 300);
-  const table = [`### ${process.platform}: ${rows.filter((r) => r[1] === 'NO').length} of ${rows.length} steps failed`, '', '| Step | Passed | Note |', '|---|---|---|',
+  const table = [`### ${WAYLAND ? `Wayland (${WAYLAND}), a measurement` : process.platform}: ${rows.filter((r) => r[1] === 'NO').length} of ${rows.length} steps failed`, '', '| Step | Passed | Note |', '|---|---|---|',
     ...rows.map((r) => `| ${cell(r[0])} | ${r[1]} | ${cell(r[2])} |`), '',
     `Browser for the test pages: ${browserUsed}.`, '',
     '| Reading the screen 20 times | middle ms | fastest ms | slowest ms | things read |', '|---|---|---|---|---|',

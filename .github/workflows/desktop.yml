@@ -105,6 +105,12 @@ jobs:
             gsettings set org.gnome.desktop.interface toolkit-accessibility true
             sleep 3
             node ci/drive.mjs dist/${{ matrix.file }} proof'
+      - name: Wayland, a measurement (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        timeout-minutes: 15
+        run: |
+          sudo apt-get install -y gnome-shell xwayland gnome-screenshot || true
+          dbus-run-session -- bash ci/wayland.sh dist/${{ matrix.file }} proof/wayland
       - name: Fail if the code tests failed
         if: ${{ !cancelled() && steps.unit.outcome == 'failure' }}
         run: |
