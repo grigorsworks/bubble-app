@@ -612,8 +612,12 @@ async function main() {
     const names = windows.map((w) => spawnSync('xdotool', ['getwindowname', w], { encoding: 'utf8' }).stdout.trim()).filter(Boolean);
     must(!(await pageShown()), 'it loaded its window although the sandbox is off');
     must(!gone(), 'it ended without showing a message (see appimage-blocked.log)');
+    const said = fs.readFileSync(path.join(proof, 'appimage-blocked.log'), 'utf8');
+    must(said.includes('Bubble can’t start safely here.') && said.includes('install Bubble-Linux.deb'), `the words are not there: ${said.slice(-300)}`);
+    must(names.includes('Bubble'), `no box titled “Bubble” on the screen: ${names.join(', ') || 'none'}`);
     spawnSync('xdotool', ['key', 'Return']);
-    await until('it to end after OK', () => gone(), 20000);
+    await until('it to end after Close', () => gone(), 20000);
+    must(app.exitCode === 1, `it ended with ${app.exitCode ?? app.signalCode}, not 1`);
     return `windows on the screen: ${names.join(', ') || 'none with a name'} (look at the picture for the words)`;
   });
   end(app);
