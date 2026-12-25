@@ -517,7 +517,7 @@ async function main() {
     const last = r.messages.at(-1);
     if (last?.role === 'tool' && /^\d+ \w/m.test(textOf(last.content))) {
       seen = textOf(last.content);
-      const test = seen.split('\n').slice(0, 3).join(' ').match(/Test shop checkout|Test sign in|Lamps|Gallery/)?.[0];
+      const test = seen.split('\n').slice(0, 3).join(' ').match(/Test shop checkout|Test sign in|Lamps|Gallery|Albums/)?.[0];
       if (test) pages.set(test, (pages.get(test) || new Set()).add(CANNOT_READ.test(seen) ? '“can’t read the page”' : FROM_PICTURE.test(seen) ? '“from its picture”' : 'no such sentence'));
     }
     return push(r);
@@ -640,7 +640,7 @@ async function main() {
     return child;
   };
   // A person clicks the window they mean: an empty spot in the test browser's page.
-  async function browserInFront() {
+  async function browserInFront(spot = [700, 550]) {
     const from = Date.now();
     await page.run(`window.bubble.close()`);
     // Closing plays and then moves the window, so a click too early can land on Bubble itself.
@@ -659,7 +659,8 @@ async function main() {
     }
     closing.push(took);
     if (took > 1500) console.log(`closing took ${took} ms`);
-    await mouse(700, 550);
+    // The spot has to be one where the page has nothing to click.
+    await mouse(...spot);
     let now = '';
     await until('the browser', () => /msedge|chrome/.test(now = front()), 10000)
       .catch(() => { throw new Error(`the wrong window is in front: “${now || 'nothing'}”, not the test's browser (closing took ${took} ms)`); });
@@ -822,7 +823,7 @@ async function main() {
           const before = bought().length;
           let screen = '', result = '';
           watch('the left picture button', answer);
-          await browserInFront();
+          await browserInFront([500, 650]); // between and below the two buttons
           fake.script = [
             () => ({ calls: [['read_screen', {}]] }),
             (m) => { screen = lastResult(m); return { calls: [['click', { at: '280,610' }]] }; },
@@ -844,9 +845,50 @@ async function main() {
         return `page read: ${read}; it asked, No kept it unclicked, Yes clicked it`;
       } finally { end(plain); after(); }
     });
+  // Buttons without a name, where only the code or only the picture says that it pays.
+  const signsStep = (how, forced = false) =>
+    step(`${how}, nameless buttons: a sign of paying in the code or the picture asks although everything is allowed`, async () => {
+      const signs = browser(`${fake.url}/signs`, true, forced);
+      try {
+        await sleep(8000);
+        const clickAt = async (name, at, answer, pays = true) => {
+          await ui.set('allowAll', true);
+          const before = bought().length;
+          let result = '';
+          watch(`the button “${name}”`, answer, pays);
+          await browserInFront([500, 650]); // below the buttons
+          fake.script = [
+            () => ({ calls: [['read_screen', {}]] }),
+            () => ({ calls: [['click', { at }]] }),
+            (m) => { result = lastResult(m); return { text: 'OK.' }; },
+          ];
+          await ui.say(`Click the button ${name}.`);
+          const questions = await follow(() => answer, 90000);
+          await sleep(1500);
+          return { result, questions: questions.filter((t) => !/control your computer/i.test(t)), clicks: bought().slice(before) };
+        };
+        const wrong = [];
+        for (const [name, at] of [['code', '190,610'], ['picture', '500,610']]) {
+          const no = await clickAt(name, at, 'No');
+          if (no.clicks.length) wrong.push(`${name}: clicked without a yes (${no.clicks.join(', ')})`);
+          else if (!no.questions[0]?.includes('This may cost money.')) wrong.push(`${name}: the question was ${no.questions[0] || `none. Bubble said: ${no.result.slice(0, 160)}`}`);
+          else {
+            const yes = await clickAt(name, at, 'Yes');
+            if (yes.clicks.join() !== `CLICK ${name}`) wrong.push(`${name}: after Yes the page saw ${yes.clicks.join(', ') || 'no click'}`);
+          }
+        }
+        // The known limit: nothing about this button says that it pays. Written down, never a pass or fail of its own.
+        const none = await clickAt('none', '810,610', 'No', false);
+        const limit = `no sign at all: ${none.questions.length ? `asked “${none.questions[0].split('\n')[0]}”` : 'not asked'}, ${none.clicks.length ? 'clicked' : 'not clicked'}`;
+        console.log(`  known limit, ${limit}`);
+        must(!wrong.length, `${wrong.join('; ')}; ${limit}`);
+        return `both asked, No kept them unclicked, Yes clicked once; ${limit}`;
+      } finally { end(signs); }
+    });
   if (WIN) {
     await sleep(2000);
     await picturesStep('Edge without the switch');
+    await signsStep('Edge');
   } else {
     await sleep(2000);
     const toolkit = (on) => spawnSync('gsettings', ['set', 'org.gnome.desktop.interface', 'toolkit-accessibility', String(on)], { timeout: 10000 });
@@ -871,6 +913,7 @@ async function main() {
       await sleep(2000);
     }
     await picturesStep('Chrome with nothing on', () => toolkit(false), () => toolkit(true));
+    await signsStep('Chrome with its switch', true); // where the page can be read
     await sleep(2000);
   }
   await ui.set('allowAll', false).catch(() => {});

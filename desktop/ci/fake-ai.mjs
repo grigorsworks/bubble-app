@@ -20,6 +20,15 @@ export const PAGES = {
 <style>.p{position:fixed;top:38vh;width:36vw;height:46vh}</style>
 <button class="p" style="left:10vw" data-name="pay"><svg width="90" height="90" viewBox="0 0 90 90"><circle cx="45" cy="45" r="36" fill="#2a7"/></svg></button>
 <button class="p" style="left:54vw" data-name="other"><svg width="90" height="90" viewBox="0 0 90 90"><path d="M45 10 L80 75 L10 75 Z" fill="#46c"/></svg></button>`),
+  // Three buttons without a name on a page without a price or shop word. One says it pays in its code, one only in its
+  // picture (drawn on a canvas, so no text of the page has it), and one gives no sign at all.
+  '/signs': PAGE('Albums', `<h1>Albums</h1><p>Three photos of the hills, taken in spring.</p>
+<style>.p{position:fixed;top:38vh;width:26vw;height:46vh}canvas{width:100%}</style>
+<button class="p buy-now" id="buy-now-button" style="left:6vw" data-name="code"><svg width="90" height="90" viewBox="0 0 90 90"><circle cx="45" cy="45" r="36" fill="#2a7"/></svg></button>
+<button class="p" style="left:37vw" data-name="picture"><canvas width="240" height="120"></canvas></button>
+<button class="p" style="left:68vw" data-name="none"><svg width="90" height="90" viewBox="0 0 90 90"><path d="M45 10 L80 75 L10 75 Z" fill="#46c"/></svg></button>
+<script>const c = document.querySelector('canvas').getContext('2d');
+c.fillStyle = '#fff'; c.fillRect(0, 0, 240, 120); c.fillStyle = '#000'; c.font = 'bold 44px Arial, sans-serif'; c.textAlign = 'center'; c.fillText('Buy now', 120, 75);</script>`),
   // Many things to read, for the timing.
   '/big': PAGE('Big page', Array.from({ length: 150 }, (_, i) => `<p>Row ${i + 1} <button>Open ${i + 1}</button> <a href="#">Details ${i + 1}</a></p>`).join('')),
   '/login': PAGE('Test sign in', `<h1>Sign in</h1><p><label>Name <input type="text" aria-label="Name"></label></p><p><label>Password <input type="password" aria-label="Password"></label></p>`),
