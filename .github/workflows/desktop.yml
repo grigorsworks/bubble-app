@@ -1,0 +1,147 @@
+name: Windows and Linux build and check
+
+# It builds, checks and keeps the files; it never makes a release.
+on:
+  # Remove before this goes to main: there it is started by hand only.
+  push:
+    branches: [windows-linux]
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the Windows file with SignPath (needs the SignPath account and an approval)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A new push stops the older run.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-2025, script: "dist:win", file: Bubble-Windows.exe }
+          - { name: Linux, os: ubuntu-24.04, script: "dist:linux", file: Bubble-Linux.AppImage }
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the building tools
+        run: npm ci
+      - name: Code tests
+        id: unit
+        continue-on-error: true
+        run: |
+          mkdir -p proof
+          node --test test/*.test.js 2>&1 | tee proof/code-tests.log
+      - name: Build
+        run: |
+          npm run ${{ matrix.script }}
+          cd dist && sha256sum ${{ matrix.file }} | tee ${{ matrix.file }}.sha256
+      - name: Parse and try the Windows helper (PowerShell 5.1)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force proof | Out-Null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path helpers\uia.ps1), [ref]$null, [ref]$errors)
+          if ($errors) { $errors | Out-String | Tee-Object proof\uia.log; exit 1 }
+          # A fresh computer has no window to read, so one is opened and ended again by its own number.
+          $note = Start-Process notepad -PassThru
+          Start-Sleep -Seconds 4
+          '{"id":1,"cmd":"snapshot"}' | powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File helpers\uia.ps1 2>&1 | Tee-Object proof\uia.log
+          Stop-Process -Id $note.Id -ErrorAction SilentlyContinue
+          if (-not (Select-String -Path proof\uia.log -Pattern '"ok":\s*true|no app window' -Quiet)) { 'The helper did not answer the snapshot request.'; exit 1 }
+          exit 0
+      - name: Keep the built file
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}-app-unsigned
+          path: |
+            desktop/dist/${{ matrix.file }}
+            desktop/dist/${{ matrix.file }}.sha256
+          if-no-files-found: error
+      - name: What the test needs (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdotool openbox imagemagick at-spi2-core python3-gi gir1.2-atspi-2.0 dbus-x11 mousepad x11-utils libgtk-3-bin xdg-utils scrot xprintidle
+      - name: Try the built app (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        timeout-minutes: 25
+        run: node ci/drive.mjs dist/${{ matrix.file }} proof
+      - name: Try the built app (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        timeout-minutes: 25
+        run: |
+          mkdir -p proof
+          export NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge ACCESSIBILITY_ENABLED=1
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" sh -c '
+            openbox > proof/openbox.log 2>&1 &
+            /usr/libexec/at-spi-bus-launcher --launch-immediately > proof/atspi.log 2>&1 &
+            gsettings set org.gnome.desktop.interface toolkit-accessibility true
+            sleep 3
+            node ci/drive.mjs dist/${{ matrix.file }} proof'
+      - name: Fail if the code tests failed
+        if: ${{ !cancelled() && steps.unit.outcome == 'failure' }}
+        run: |
+          echo "The code tests failed, see code-tests.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Keep the pictures and logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}-proof
+          path: desktop/proof
+
+  # Off until SignPath Foundation has accepted the project and the variables are set.
+  # The "signing" environment asks a person for a yes each time, and SignPath asks again.
+  sign:
+    name: Sign the Windows file
+    if: ${{ inputs.sign && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    needs: desktop
+    runs-on: ubuntu-24.04
+    environment: signing
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Find the unsigned file of this run
+        id: unsigned
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="Windows-app-unsigned") | .id')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-app-signed
+          path: signed

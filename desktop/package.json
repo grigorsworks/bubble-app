@@ -1,7 +1,7 @@
 {
   "name": "bubble",
   "productName": "Bubble",
-  "version": "1.2.3",
+  "version": "1.4.3",
   "description": "AI assistant that does the clicking for you",
   "author": "Wayzerr <info@wayzerr.com>",
   "homepage": "https://wayzerr.com/bubble",
@@ -51,7 +51,7 @@
           ]
         }
       ],
-      "artifactName": "Bubble-${version}-windows-${arch}.${ext}"
+      "artifactName": "Bubble-Windows.${ext}"
     },
     "nsis": {
       "oneClick": true,
@@ -68,12 +68,15 @@
       ],
       "category": "Utility",
       "executableName": "bubble",
-      "artifactName": "Bubble-${version}-linux-${arch}.${ext}",
+      "artifactName": "Bubble-Linux.${ext}",
       "synopsis": "AI assistant that does the clicking for you",
       "maintainer": "Wayzerr <info@wayzerr.com>"
     },
     "asarUnpack": [
       "node_modules/**"
-    ]
+    ],
+    "toolsets": {
+      "appimage": "1.0.3"
+    }
   }
 }

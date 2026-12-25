@@ -1,0 +1,602 @@
+// Drives the BUILT app on GitHub's Windows and Ubuntu computers with a pretend AI.
+// The window is worked through Chromium's standard remote debugging switch; the app has no
+// test door of its own. Every step runs, also after a failure, and ends in a table.
+//   node ci/drive.mjs <built file> <proof folder>        (BUBBLE_FROM_SOURCE=1 runs the source)
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { start, textOf, lastResult, element } from './fake-ai.mjs';
+
+const WIN = process.platform === 'win32';
+// A test window would take the front on somebody's Mac: this runs on GitHub's computers.
+if (process.platform === 'darwin') { console.log('Not run on a Mac: it opens windows. Start the GitHub workflow instead.'); process.exit(2); }
+const SOURCE = process.env.BUBBLE_FROM_SOURCE === '1';
+const built = SOURCE ? '' : path.resolve(process.argv[2]);
+const proof = path.resolve(process.argv[3] || 'proof');
+fs.mkdirSync(proof, { recursive: true });
+const PORT = 9223;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = [];
+let exe = built, app = null, page = null, fake = null, pictures = 0;
+const others = [];
+const timings = [];
+let browserUsed = 'none was started';
+let round = 0; // goes up when a step is given up, so what it left running stops too
+
+// ---------- the computer ----------
+function picture(name) {
+  const file = path.join(proof, `${String(++pictures).padStart(2, '0')}-${name.replace(/\W+/g, '-')}.png`);
+  if (WIN) {
+    spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $i.Save('${file.replace(/'/g, "''")}')`], { timeout: 30000, windowsHide: true });
+  } else if (process.platform === 'linux') spawnSync('import', ['-window', 'root', file], { timeout: 30000 });
+}
+function launch(file, args = [], name = 'other') {
+  const log = fs.openSync(path.join(proof, `${name}.log`), 'a');
+  const child = spawn(file, args, { stdio: ['ignore', log, log], detached: !WIN });
+  child.on('error', (e) => fs.appendFileSync(path.join(proof, `${name}.log`), `could not start: ${e.message}\n`));
+  return child;
+}
+function end(child) {
+  if (!child || child.exitCode !== null || !child.pid) return;
+  try { if (WIN) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else process.kill(-child.pid, 'SIGKILL'); } catch {}
+}
+const dataFolder = () => (WIN ? path.join(process.env.APPDATA, 'Bubble') : path.join(os.homedir(), '.config', 'Bubble'));
+
+// ---------- the window ----------
+async function until(what, fn, ms = 30000) {
+  const stop = Date.now() + ms, mine = round;
+  let last = '';
+  while (Date.now() < stop && mine === round) {
+    try { const v = await fn(); if (v) return v; } catch (e) { last = e.message; }
+    await sleep(300);
+  }
+  throw new Error(`Timed out waiting for ${what}${last ? ` (${last})` : ''}`);
+}
+async function connect() {
+  const target = await until('the window', async () => {
+    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+    return list.find((t) => t.type === 'page' && t.url.includes('renderer/index.html'));
+  }, 60000);
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((ok, no) => { socket.onopen = ok; socket.onerror = () => no(new Error('could not connect to the window')); });
+  let n = 0;
+  const waiting = new Map();
+  socket.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
+  const run = (expression) => new Promise((ok, no) => {
+    const id = ++n;
+    const timer = setTimeout(() => no(new Error('the window did not answer')), 15000);
+    waiting.set(id, (d) => {
+      clearTimeout(timer);
+      if (d.error || d.result.exceptionDetails) no(new Error(d.error?.message || d.result.exceptionDetails.exception?.description || 'script error'));
+      else ok(d.result.result.value);
+    });
+    socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+  });
+  return { run, socket };
+}
+const q = JSON.stringify;
+const ui = {
+  set: (key, value) => page.run(`window.bubble.settings.set(${q(key)}, ${q(value)})`),
+  async open() {
+    await page.run(`window.bubble.open()`);
+    // It opens on the page it was left on, such as Settings.
+    await until('the message box', () => page.run(`!!document.querySelector('textarea[aria-label="Message"]') || (document.querySelector('#new')?.click(), false)`));
+  },
+  async newChat() { await page.run(`document.querySelector('#new').click()`); await sleep(500); },
+  async say(text) {
+    await ui.open();
+    await ui.newChat();
+    fake.done = false;
+    await page.run(`(() => { const t = document.querySelector('textarea[aria-label="Message"]'); t.value = ${q(text)}; t.dispatchEvent(new Event('input', { bubbles: true }));
+      t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
+  },
+  shown: () => page.run(`document.body.innerText`),
+  question: () => page.run(`document.querySelector('.question')?.innerText || ''`),
+  async answer(label) {
+    await sleep(900); // a yes that comes at once doesn't count, on purpose
+    const hit = await page.run(`(() => { const b = [...document.querySelectorAll('.question button')].find((x) => x.textContent === ${q(label)}); b?.click(); return !!b; })()`);
+    if (!hit) throw new Error(`No “${label}” button`);
+  },
+  stop: () => page.run(`window.bubble.stop()`),
+  stopButton: () => page.run(`(() => { const b = document.querySelector('[aria-label="Stop"]:not([hidden])'); b?.click(); return !!b; })()`),
+};
+
+/** Runs until the script is used up, answering questions with `answer`. Returns the questions seen. */
+async function follow(answer, ms = 60000) {
+  const seen = [];
+  await until('the pretend AI to be finished', async () => {
+    const question = await ui.question();
+    if (question) {
+      seen.push(question);
+      picture('question');
+      const control = /control your computer/i.test(question);
+      await ui.answer(control ? 'Yes' : answer(question));
+      await sleep(800);
+      return false;
+    }
+    return (fake.done || fake.script.length === 0) && !(await page.run(`!!document.querySelector('[aria-label="Stop"]:not([hidden])')`));
+  }, ms);
+  fake.script.length = 0;
+  return seen;
+}
+
+const gone = () => !!app && (app.exitCode !== null || app.signalCode !== null);
+function step(name, fn, ms = 120000) {
+  return (async () => {
+    let timer;
+    // One crash must not hide the steps after it: the app is started again.
+    if (page && gone() && !['Quit', 'Uninstall, and what is left'].includes(name)) {
+      try { page.socket.close(); await startApp(); } catch (e) { console.log(`could not start again: ${e.message}`); }
+    }
+    try {
+      const note = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`took more than ${ms / 1000} s`)), ms); })]);
+      rows.push([name, 'yes', note || '']);
+    } catch (e) {
+      rows.push([name, 'NO', gone() ? `${e.message} (the app had ended: ${app.exitCode ?? app.signalCode})` : e.message]);
+      // Leave no question or task behind for the next step.
+      if (fake) fake.script.length = 0;
+      try { await ui.stop(); } catch {}
+    } finally { clearTimeout(timer); round++; }
+    picture(name);
+    console.log(rows.at(-1).join(' | '));
+  })();
+}
+
+async function startApp() {
+  app = SOURCE
+    ? launch(path.resolve('node_modules/.bin/electron'), ['.', `--remote-debugging-port=${PORT}`], 'app')
+    : launch(exe, [`--remote-debugging-port=${PORT}`], 'app');
+  page = await connect();
+  await until('the page to be ready', () => page.run(`document.readyState === 'complete' && !!document.querySelector('#logo') && !!window.bubble`));
+  await sleep(1500);
+}
+
+// ---------- the computer's mouse, and reading times ----------
+// A real click of the computer's mouse, as a person would.
+async function mouse(x, y) {
+  [x, y] = [Math.round(x), Math.round(y)];
+  if (WIN) {
+    spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; Add-Type -Name M -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.UIntPtr e);'; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${x}, ${y}); [W.M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [W.M]::mouse_event(4,0,0,0,[UIntPtr]::Zero)`], { timeout: 30000, windowsHide: true });
+  } else spawnSync('xdotool', ['mousemove', String(x), String(y), 'click', '1'], { timeout: 10000 });
+  await sleep(1500);
+}
+/** First into Bubble, so it has the keyboard; then on the window beside it. */
+async function clickOutside(selector) {
+  const box = await page.run(`(() => { const r = document.querySelector(${q(selector)}).getBoundingClientRect();
+    return { x: window.screenX, y: window.screenY, w: window.outerWidth, inX: window.screenX + r.x + r.width / 2, inY: window.screenY + r.y + r.height / 2 }; })()`);
+  await mouse(box.inX, box.inY);
+  await mouse(box.x > 60 ? box.x / 2 : box.x + box.w + 30, 300);
+}
+
+async function readings(count) {
+  const helper = (name) => path.resolve('helpers', name);
+  const child = WIN
+    ? spawn(path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper('uia.ps1')], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, BUBBLE_PID: String(app.pid) }, windowsHide: true })
+    : spawn('python3', ['-u', helper('atspi.py')], { stdio: ['pipe', 'pipe', 'ignore'] });
+  others.push(child);
+  let buffer = '', ready = !WIN, waiting = null;
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (d) => {
+    buffer += d;
+    for (let cut; (cut = buffer.indexOf('\n')) >= 0;) {
+      let m;
+      try { m = JSON.parse(buffer.slice(0, cut)); } catch {}
+      buffer = buffer.slice(cut + 1);
+      if (m?.ready) ready = true;
+      else if (m?.id) waiting?.(m);
+    }
+  });
+  try {
+    await until('the helper', () => ready, 60000);
+    const times = [];
+    let things = 0;
+    for (let id = 1; id <= count; id++) {
+      const from = performance.now();
+      const reply = await new Promise((ok, no) => {
+        const timer = setTimeout(() => no(new Error(`reading ${id} got no answer`)), 30000);
+        waiting = (m) => { if (m.id === id) { clearTimeout(timer); ok(m); } };
+        child.stdin.write(`${JSON.stringify({ id, cmd: 'snapshot', skip: [app.pid] })}\n`);
+      });
+      if (!reply.ok) throw new Error(reply.error);
+      times.push(performance.now() - from);
+      things = reply.result.elements.length;
+    }
+    times.sort((a, b) => a - b);
+    const ms = (t) => Math.round(t);
+    return { middle: ms(times[Math.floor(count / 2)]), fastest: ms(times[0]), slowest: ms(times.at(-1)), things };
+  } finally { child.kill(); }
+}
+
+// ---------- which window is in front, asked from outside Bubble ----------
+function front() {
+  if (WIN) {
+    const out = spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -Name F -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr w, out uint p);'; $p = 0; [void][W.F]::GetWindowThreadProcessId([W.F]::GetForegroundWindow(), [ref]$p); (Get-Process -Id $p).ProcessName`], { encoding: 'utf8', timeout: 30000, windowsHide: true });
+    return out.stdout.trim().toLowerCase();
+  }
+  const pid = spawnSync('xdotool', ['getactivewindow', 'getwindowpid'], { encoding: 'utf8', timeout: 10000 }).stdout.trim();
+  return pid ? spawnSync('ps', ['-o', 'comm=', '-p', pid], { encoding: 'utf8' }).stdout.trim().toLowerCase() : '';
+}
+
+// ---------- the steps ----------
+const must = (ok, why) => { if (!ok) throw new Error(why); };
+const requestsSince = (n) => fake.requests.slice(n);
+
+async function main() {
+  fake = await start();
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'bubble-ci-'));
+
+  await step('Install', async () => {
+    if (SOURCE) return 'skipped: running the source';
+    if (!WIN) { fs.chmodSync(built, 0o755); return 'an AppImage needs no install'; }
+    execFileSync(built, ['/S'], { timeout: 100000 });
+    const base = path.join(process.env.LOCALAPPDATA, 'Programs');
+    exe = await until('Bubble.exe', () => fs.readdirSync(base).map((d) => path.join(base, d, 'Bubble.exe')).find((f) => fs.existsSync(f)), 60000);
+    return exe.replace(process.env.LOCALAPPDATA, '%LOCALAPPDATA%');
+  });
+  await step('Start and show the window', async () => {
+    await startApp();
+    must((await page.run(`!!document.querySelector('#logo')`)), 'no logo in the window');
+  });
+  await step('Version is 1.4.3', async () => {
+    const v = await page.run(`window.bubble.version()`);
+    must(/^1\.4\.3( beta)?$/.test(v), `shows ${v}`);
+    return v;
+  });
+  await step('Sandbox stays on', async () => {
+    if (WIN || process.platform !== 'linux') return 'Windows: default';
+    const flags = spawnSync('pgrep', ['-af', 'remote-debugging-port'], { encoding: 'utf8' }).stdout;
+    const limit = spawnSync('sysctl', ['-n', 'kernel.apparmor_restrict_unprivileged_userns'], { encoding: 'utf8' }).stdout.trim() || 'not there';
+    must(!/--no-sandbox/.test(flags), `the AppImage switched the sandbox off by itself (apparmor userns limit: ${limit})`);
+    return `apparmor userns limit on this computer: ${limit}`;
+  });
+  await step('No AI connected says so', async () => {
+    await ui.open();
+    const text = await until('a plain sentence', async () => { const t = await ui.shown(); return /Connect an AI|API key/i.test(t) && t; }, 15000);
+    return text.match(/[^\n]*(Connect an AI|API key)[^\n]*/i)[0];
+  });
+  await ui.set('provider', 'custom').catch(() => {});
+  await ui.set('models', { custom: 'pretend' }).catch(() => {});
+  await step('No server reachable says so', async () => {
+    await ui.set('baseUrl', 'http://127.0.0.1:9/v1');
+    // The page reads the settings again only when it opens.
+    await page.run(`window.bubble.close()`);
+    await sleep(1000);
+    await ui.say('hello');
+    await until('a plain sentence', async () => /can.t reach|connection/i.test(await ui.shown()), 45000);
+  });
+  await ui.set('baseUrl', `${fake.url}/v1`).catch(() => {});
+
+  await step('Typed request is answered', async () => {
+    fake.script = [() => ({ text: 'Pretend answer 2718.' })];
+    await ui.say('Say something.');
+    await until('the answer', async () => (await ui.shown()).includes('Pretend answer 2718.'));
+  });
+  await step('Long text and other alphabets', async () => {
+    const odd = `Здравей 你好 مرحبا 🎈 "quotes" 'single' $(x) & | \\ ${'long '.repeat(4000)}END-31415`;
+    const before = fake.requests.length;
+    fake.script = [() => ({ text: 'Got it: Ünïcode ✓' })];
+    await ui.say(odd);
+    await until('the answer', async () => (await ui.shown()).includes('Got it: Ünïcode ✓'));
+    const sent = textOf(requestsSince(before)[0].messages.findLast((m) => m.role === 'user').content);
+    must(sent.includes('Здравей 你好') && sent.includes('END-31415'), 'the text did not arrive whole');
+  });
+
+  let firstEditor = null;
+  const notes = path.join(work, 'Bubble "CI" test.txt'.replace(/"/g, WIN ? "'" : '"'));
+  fs.writeFileSync(notes, 'Bubble reading test 4711\n');
+  await step('Read a small window', async () => {
+    firstEditor = launch(WIN ? 'notepad.exe' : 'mousepad', [notes], 'editor');
+    others.push(firstEditor);
+    await sleep(5000);
+    let got = '';
+    fake.script = [() => ({ calls: [['read_screen', {}]] }), (m) => { got = lastResult(m); return { text: 'Read.' }; }];
+    await ui.say('Read this window.');
+    await follow(() => 'No');
+    fs.writeFileSync(path.join(proof, 'screen-editor.txt'), got);
+    must(got.includes('4711'), `the screen text has no 4711: ${got.slice(0, 200)}`);
+  });
+  await step('Click and type in the editor', async () => {
+    let got = '';
+    fake.script = [
+      () => ({ calls: [['read_screen', {}]] }),
+      (m) => {
+        const n = Number(lastResult(m).match(/^(\d+) (?:field|text)\b.*4711/m)?.[1] ?? lastResult(m).match(/^(\d+) field\b/m)?.[1]);
+        return { calls: n ? [['click', { element: n }]] : [['wait', { seconds: 1 }]] };
+      },
+      () => ({ calls: [['press_keys', { keys: 'ctrl+a' }]] }),
+      () => ({ calls: [['type_text', { text: 'typed by bubble 815 äöü' }]] }),
+      () => ({ calls: [['read_screen', {}]] }),
+      (m) => { got = lastResult(m); return { text: 'Typed.' }; },
+    ];
+    await ui.say('Replace the text in this window.');
+    await follow(() => 'Yes', 90000);
+    fs.writeFileSync(path.join(proof, 'screen-typed.txt'), got);
+    must(got.includes('typed by bubble 815 äöü'), `the typed text is not on the screen: ${got.slice(0, 300)}`);
+  });
+
+  let withSwitch = !WIN;
+  const used = () => { browserUsed = `${WIN ? 'Edge' : 'Chrome'} ${withSwitch ? 'with' : 'without'} the accessibility switch`; };
+  const browser = (address) => {
+    used();
+    const profile = fs.mkdtempSync(path.join(work, 'browser-'));
+    const file = WIN ? ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((f) => fs.existsSync(f)) : 'google-chrome';
+    // People's browsers don't run with the accessibility switch, so Windows is tried without it.
+    const extra = withSwitch ? ['--force-renderer-accessibility'] : [];
+    const child = launch(file, [...extra, '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--window-position=0,0', '--window-size=1000,700', `--app=${address}`], 'browser');
+    others.push(child);
+    return child;
+  };
+  let shop = browser(`${fake.url}/shop`);
+  await sleep(8000);
+  if (WIN) {
+    let readable = false;
+    await step('Edge can be read without the accessibility switch', async () => {
+      let got = '';
+      fake.script = [() => ({ calls: [['read_screen', {}]] }), (m) => { got = lastResult(m); return { text: 'Read.' }; }];
+      await ui.say('Read the shop page.');
+      await follow(() => 'No');
+      fs.writeFileSync(path.join(proof, 'screen-edge.txt'), got);
+      readable = got.includes('Buy now');
+      must(readable, `no “Buy now” in the screen text: ${got.slice(0, 200)}`);
+    });
+    if (!readable) {
+      withSwitch = true;
+      end(shop);
+      await sleep(2000);
+      shop = browser(`${fake.url}/shop`);
+      await sleep(8000);
+    }
+  }
+  const bought = () => fake.log.filter((l) => l.startsWith('CLICK'));
+  const press = async (name, allowAll, answer) => {
+    await ui.set('allowAll', allowAll);
+    const before = bought().length;
+    let result = '', found = null;
+    fake.script = [
+      () => ({ calls: [['read_screen', {}]] }),
+      (m) => { found = element(m, 'button', name); if (!found) fake.script.length = 0; return found ? { calls: [['click', { element: found }]] } : { text: 'No such button.' }; },
+      (m) => { result = lastResult(m); return { text: 'OK.' }; },
+    ];
+    await ui.say(`Click ${name} on the shop page.`);
+    const questions = await follow(() => answer, 90000);
+    await sleep(1500);
+    must(found, `the button “${name}” was not in the screen text`);
+    return { questions: questions.filter((t) => !/control your computer/i.test(t)), clicks: bought().slice(before), result };
+  };
+  for (const allowAll of [false, true]) {
+    for (const name of ['Buy now', 'Proceed', 'Order', 'Cancel my free trial and buy now']) {
+      await step(`Asks before “${name}”${allowAll ? ' with allow everything on' : ''}, No means no`, async () => {
+        const r = await press(name, allowAll, 'No');
+        must(r.questions.length, 'no question was asked');
+        must(!r.clicks.length, 'it was clicked although the answer was No');
+        must(r.questions[0].includes('This may cost money.'), `the question does not say it costs money: ${r.questions[0]}`);
+        must(!r.questions[0].includes('Always allow'), 'a paying question offers Always allow');
+        return r.questions[0].split('\n')[0];
+      });
+    }
+  }
+  await step('Yes to that question does click', async () => {
+    const r = await press('Buy now', true, 'Yes');
+    must(r.questions.length, 'no question was asked');
+    must(r.clicks.includes('CLICK Buy now'), `the page saw no click. Bubble said: ${r.result.slice(0, 150)}`);
+  });
+  await ui.set('allowAll', false).catch(() => {});
+
+  await step('The big window folds away on a click elsewhere', async () => {
+    await ui.open();
+    await ui.newChat();
+    await sleep(2000);
+    await page.run(`(() => { const t = document.querySelector('textarea[aria-label="Message"]'); t.value = 'half a'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await clickOutside('textarea[aria-label="Message"]');
+    await until('the window to fold', () => page.run(`document.querySelector('#window').hidden`), 8000);
+    picture('folded');
+    await ui.open();
+    const kept = await page.run(`document.querySelector('textarea[aria-label="Message"]').value`);
+    must(kept === 'half a', `the unsent letters are gone: “${kept}”`);
+  });
+  await step('With Settings open, the same click leaves it open', async () => {
+    await ui.open();
+    await page.run(`document.querySelector('#settings-row').click()`);
+    try {
+      await sleep(2000);
+      // Not the title: a quick click there can leave a Linux window stuck to the mouse.
+      await clickOutside('#list .version');
+      await sleep(3000);
+      must(!(await page.run(`document.querySelector('#window').hidden`)), 'it folded although Settings was open');
+    } finally { await page.run(`document.querySelector('#settings-row').click()`); }
+  });
+  end(shop);
+  await sleep(2000);
+
+  const lamps = browser(`${fake.url}/lamps`);
+  await sleep(8000);
+  await step('An ordinary shop: “Proceed” asks and says it costs money', async () => {
+    const r = await press('Proceed', true, 'No');
+    must(r.questions.length, 'no question was asked');
+    must(r.questions[0].includes('This may cost money.'), r.questions[0]);
+    must(!r.clicks.length, 'it was clicked although the answer was No');
+  });
+  await step('An ordinary shop: “Add to cart” is not called paying', async () => {
+    const r = await press('Add to cart', true, 'No');
+    must(!r.questions.some((t) => t.includes('This may cost money.')), r.questions[0]);
+    return r.clicks.length ? 'clicked without a question' : r.questions[0]?.split('\n')[0] || '';
+  });
+  await ui.set('allowAll', false).catch(() => {});
+  end(lamps);
+  await sleep(2000);
+  await sleep(2000);
+
+  end(firstEditor); // a second Mousepad would only hand its file to the first
+  await sleep(2000);
+
+  // How long one reading of the screen takes, through the app's own helpers. A measurement only.
+  for (const [size, open] of [['small', () => launch(WIN ? 'notepad.exe' : 'mousepad', [notes], 'editor')], ['big', () => browser(`${fake.url}/big`)]]) {
+    const child = open();
+    others.push(child);
+    await sleep(8000);
+    try { timings.push([size, await readings(20)]); } catch (e) { timings.push([size, e.message]); }
+    end(child);
+    await sleep(2000);
+  }
+
+  const login = browser(`${fake.url}/login`);
+  await sleep(8000);
+  await step('A password field is refused, also with allow everything on', async () => {
+    await ui.set('allowAll', true);
+    const before = fake.log.length;
+    let result = '', found = null;
+    fake.script = [
+      () => ({ calls: [['read_screen', {}]] }),
+      (m) => { found = element(m, 'password field', 'Password'); return found ? { calls: [['type_text', { element: found, text: 'not-a-real-password' }]] } : { text: 'No field.' }; },
+      (m) => { result = lastResult(m); return { text: 'OK.' }; },
+    ];
+    await ui.say('Type into the password field.');
+    await follow(() => 'Yes', 90000);
+    await sleep(1500);
+    must(found, 'the password field was not in the screen text');
+    must(!fake.log.slice(before).some((l) => l.startsWith('INPUT password')), 'the page got text in the password field');
+    must(/never does this/.test(result), `it was not refused by the rule: ${result.slice(0, 200)}`);
+    return result.split('\n')[0];
+  });
+  await step('Stop in the middle', async () => {
+    const before = fake.log.length, sent = fake.requests.length;
+    let found = null;
+    fake.script = [
+      () => ({ calls: [['read_screen', {}]] }),
+      (m) => { found = element(m, 'field', 'Name'); return { calls: [['wait', { seconds: 15 }], ['type_text', { element: found, text: 'AFTER-STOP' }]] }; },
+    ];
+    await ui.say('Wait, then type.');
+    // The one-time control question may come first.
+    await until('the task to start', async () => {
+      if (/control your computer/i.test(await ui.question())) await ui.answer('Yes');
+      return fake.requests.length >= sent + 2;
+    }, 40000);
+    await sleep(3000);
+    must(found, 'the Name field was not in the screen text');
+    must(await ui.stopButton(), 'there is no Stop button while it works');
+    await sleep(18000);
+    must(!fake.log.slice(before).some((l) => l.startsWith('INPUT')), 'it typed after Stop');
+    must(fake.requests.length === sent + 2, 'it asked the AI again after Stop');
+  });
+  end(login);
+
+  // The app in use keeps the front while Bubble shows things by itself.
+  let editor = null, wanted = '';
+  const kept = async () => {
+    await sleep(1000);
+    const now = front();
+    must(now === wanted, `in front is “${now || 'nothing'}”, not “${wanted}”`);
+  };
+  const quietly = (text) => page.run(`deliver(${q(text)}, false).then(() => true)`);
+  await step('Front stays with the editor: Bubble starts', async () => {
+    await page.run(`window.bubble.quit()`).catch(() => {});
+    await until('the app to end', () => gone(), 30000);
+    page.socket.close();
+    editor = launch(WIN ? 'notepad.exe' : 'mousepad', [notes], 'editor');
+    others.push(editor);
+    await sleep(6000);
+    wanted = front();
+    must(/notepad|mousepad/.test(wanted), `the editor is not in front to begin with: “${wanted}”`);
+    await startApp();
+    await kept();
+  });
+  await step('Front stays with the editor: a question under the pill', async () => {
+    await ui.set('allowAll', false);
+    await ui.set('alwaysControl', false); // allowAll had switched it on, and it stays on
+    fake.done = false;
+    fake.script = [() => ({ calls: [['type_text', { text: 'never typed' }]] })];
+    await quietly('Type something.');
+    await until('the question', () => ui.question(), 45000);
+    picture('question-under-the-pill');
+    await kept();
+    if (WIN) await ui.answer('No');
+    else {
+      const at = await page.run(`(() => { const b = [...document.querySelectorAll('#ask-box button')].find((x) => x.textContent === 'No'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: window.screenX + r.x + r.width / 2, y: window.screenY + r.y + r.height / 2 }; })()`);
+      must(at, 'no “No” button under the pill');
+      await mouse(at.x, at.y);
+      await until('the question to go', async () => !(await ui.question()), 10000);
+      await kept();
+    }
+  });
+  await step('Front stays with the editor: an answer under the pill', async () => {
+    fake.script = [() => ({ text: 'Quiet answer 1618.' })];
+    await quietly('Answer me.');
+    await until('the answer', async () => (await ui.shown()).includes('Quiet answer 1618.'), 45000);
+    await kept();
+  });
+  await step('Front stays with the editor: a timer ends', async () => {
+    fake.done = false;
+    fake.script = [() => ({ calls: [['timer', { minutes: 0.1, label: 'CI timer' }]] }), () => ({ text: 'Started.' })];
+    await page.run(`(() => { window.ciTimerDone = false; window.bubble.on('timer-done', () => { window.ciTimerDone = true; }); })()`);
+    await quietly('A six second timer.');
+    await until('the timer to end', () => page.run(`window.ciTimerDone`), 45000);
+    picture('timer-ended');
+    await kept();
+  });
+  await step('Front goes back to the editor when the big window closes', async () => {
+    await ui.open();
+    await sleep(1500);
+    await page.run(`window.bubble.close()`);
+    await kept();
+  });
+  if (editor) end(editor);
+
+  await step('A second Bubble does not stay', async () => {
+    const second = SOURCE ? launch(path.resolve('node_modules/.bin/electron'), ['.'], 'second') : launch(exe, [], 'second');
+    try { await until('the second one to close', () => second.exitCode !== null, 30000); } finally { end(second); }
+  });
+  await step('Nothing secret was sent', async () => {
+    must(fake.requests.length, 'the pretend AI got no request');
+    must(!fake.requests.some((r) => r.headers.authorization || r.headers['x-api-key']), 'a key header was sent to the server');
+    must(!JSON.stringify(fake.requests.map((r) => r.messages.filter((m) => m.role === 'tool'))).includes('not-a-real-password'), 'the password was read back');
+  });
+  await step('Quit', async () => {
+    await page.run(`window.bubble.quit()`).catch(() => {});
+    await until('the app to end', () => app.exitCode !== null || app.signalCode, 30000);
+  });
+  await step('Uninstall, and what is left', async () => {
+    if (SOURCE) return 'skipped: running the source';
+    const data = dataFolder();
+    if (!WIN) {
+      fs.rmSync(built);
+      return `removed the AppImage; left behind: ${fs.existsSync(data) ? '~/.config/Bubble (chats and settings)' : 'nothing found'}`;
+    }
+    const folder = path.dirname(exe);
+    execFileSync(path.join(folder, 'Uninstall Bubble.exe'), ['/S'], { timeout: 100000 });
+    await until('the program folder to go', () => !fs.existsSync(exe), 60000);
+    const menu = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Bubble.lnk');
+    const left = [fs.existsSync(folder) && 'program folder', fs.existsSync(menu) && 'Start menu entry', fs.existsSync(data) && '%APPDATA%\\Bubble (chats and settings)'].filter(Boolean);
+    return `left behind: ${left.join(', ') || 'nothing found'}`;
+  });
+}
+
+let finished = false;
+function finish() {
+  if (finished) return;
+  finished = true;
+  others.forEach(end);
+  end(app);
+  page?.socket.close();
+  if (fake) {
+    fs.writeFileSync(path.join(proof, 'page-log.txt'), fake.log.join('\n'));
+    fs.writeFileSync(path.join(proof, 'requests.json'), JSON.stringify(fake.requests.map((r) => r.messages.slice(1)), null, 1).slice(0, 2e6));
+    fake.close();
+  }
+  const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 300);
+  const table = [`### ${process.platform}: ${rows.filter((r) => r[1] === 'NO').length} of ${rows.length} steps failed`, '', '| Step | Passed | Note |', '|---|---|---|',
+    ...rows.map((r) => `| ${cell(r[0])} | ${r[1]} | ${cell(r[2])} |`), '',
+    `Browser for the test pages: ${browserUsed}.`, '',
+    '| Reading the screen 20 times | middle ms | fastest ms | slowest ms | things read |', '|---|---|---|---|---|',
+    ...timings.map(([size, t]) => (typeof t === 'string' ? `| ${size} window | ${cell(t)} | | | |` : `| ${size} window | ${t.middle} | ${t.fastest} | ${t.slowest} | ${t.things} |`)), ''].join('\n');
+  fs.writeFileSync(path.join(proof, 'results.md'), table);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, table + '\n');
+  console.log(table);
+  process.exit(rows.some((r) => r[1] === 'NO') || !rows.length ? 1 : 0);
+}
+
+setTimeout(() => { rows.push(['The whole run', 'NO', 'took more than 20 minutes, so it was ended']); finish(); }, 20 * 60000);
+process.on('uncaughtException', (e) => { rows.push(['The test itself', 'NO', e.message]); finish(); });
+try { await main(); }
+catch (e) { rows.push(['The test itself', 'NO', e.stack || e.message]); }
+finish();

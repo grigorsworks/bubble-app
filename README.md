@@ -55,7 +55,7 @@ What you ask, and what Bubble reads or sees on the screen to do it, goes to the 
 
 - It can still miss a payment when neither the button nor the page says anything about buying or money. Keep an eye on it in shops.
 - So far only Claude through Claude Code has been tried for real. The other AIs are built in but hardly tested.
-- The Windows and Linux app in `desktop/` has never run on a real Windows or Linux computer.
+- The Windows and Linux app in `desktop/` has never run on a real Windows or Linux computer. A test with a real AI on Windows and Linux is still open.
 - There are no automatic updates yet. New versions appear under Releases.
 
 Something broke? [Open an issue](https://github.com/grigorsworks/bubble-app/issues). It really helps.
