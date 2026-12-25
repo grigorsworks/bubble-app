@@ -32,6 +32,8 @@ else if (process.platform === 'darwin') app.setPath('userData', path.join(app.ge
 const CLOSED = { width: 220, height: 116 };
 const OPEN = { width: 880, height: 600 };
 const SHORTCUT = 'Control+Alt+Space';
+// Listening needs a program and a model that this version doesn't bring, so all of it stays off.
+const VOICE = false;
 
 let win = null;
 let isOpen = false;
@@ -120,7 +122,7 @@ function connectParts() {
     });
   } catch (error) { timers = null; console.error(`Timers: ${error.message}`); }
   try {
-    const Voice = part('./voice')?.Voice;
+    const Voice = VOICE && part('./voice')?.Voice;
     if (Voice) {
       voice = new Voice({ folder: file('voice'), helpers: app.isPackaged ? path.join(process.resourcesPath, 'helpers') : path.join(__dirname, '..', 'helpers') });
       voice.on('status', (status) => tell('voice', status));
@@ -128,6 +130,9 @@ function connectParts() {
     }
   } catch (error) { voice = null; console.error(`Voice: ${error.message}`); }
 
+  hands.setMakeWay?.(letThrough);
+  const run = hands.run;
+  hands = { ...hands, run: async (call, signal) => { if (hands.ACTING?.has(call.name)) await stepAside(); return run(call, signal); } };
   const made = part('./assistant');
   if (made?.Assistant) {
     try { assistant = new made.Assistant({ hands, store, settings, keys, own: [timers, notes] }); } catch (error) { console.error(`Assistant: ${error.message}`); }
@@ -207,6 +212,20 @@ function closeWindow() {
   }, 170);
 }
 
+/** The big window would lie over what Bubble clicks, so it shrinks first. Questions and the answer show under the logo. */
+async function stepAside() {
+  if (shot || (!isOpen && !closing)) return;
+  closeWindow();
+  await new Promise((done) => setTimeout(done, 260));
+}
+
+/** Also the small window lies on top. While the mouse is at work, clicks go through it. */
+async function letThrough(work) {
+  const own = win && !win.isDestroyed() && !shot ? win : null;
+  own?.setIgnoreMouseEvents(true);
+  try { return await work(); } finally { if (own && !own.isDestroyed()) own.setIgnoreMouseEvents(false); }
+}
+
 function createWindow() {
   const saved = readJSON('window.json');
   const main = screen.getPrimaryDisplay().workArea;
@@ -267,11 +286,13 @@ const provider = (p) => { if (!PROVIDERS.includes(p)) throw new Error('Unknown p
 
 const cliFound = () => !!part('./brain/cli')?.findClaude();
 
-const shownSettings = () => ({ ...settings, platform: process.platform, cliFound: cliFound() });
+let lacks = []; // what has to be installed first, on Linux
+const findLacks = async () => { try { lacks = (await hands.missing?.()) || []; } catch { lacks = []; } };
+const shownSettings = () => ({ ...settings, platform: process.platform, cliFound: cliFound(), lacks });
 
 const words = (v, most) => { if (typeof v !== 'string' || v.length > most) throw new Error('Not allowed'); return v; };
 const known = (id) => words(id, 100);
-const NO_VOICE = 'Voice is not part of this version yet.';
+const NO_VOICE = 'Voice isn’t in this version yet.';
 const RATE = 16000, LONGEST = 120; // of speech, in seconds, as in voice.js
 
 /** Sound from the window: 16-bit samples, at most two minutes. null for anything else. */
@@ -344,7 +365,11 @@ function register() {
       return { ok: true };
     } catch (error) { return { ok: false, error: clean(error, secret) }; }
   });
-  handle('keys:has', async (p) => { try { return !!(await keys.has(provider(p))); } catch { return false; } });
+  handle('keys:has', async (p) => {
+    // Your own server may need no key: its address is enough.
+    if (provider(p) === 'custom' && settings.baseUrl) return true;
+    try { return !!(await keys.has(p)); } catch { return false; }
+  });
   handle('keys:remove', async (p) => {
     try { await keys.remove(provider(p)); return { ok: true }; } catch (error) { return { ok: false, error: clean(error) }; }
   });
@@ -382,7 +407,8 @@ function register() {
   handle('window:open', openWindow);
   handle('window:close', closeWindow);
   handle('app:quit', () => app.quit());
-  handle('app:version', () => app.getVersion());
+  handle('app:version', () => `${app.getVersion()} beta`);
+  handle('lacks', async () => { await findLacks(); return shownSettings(); });
 
   listen('window:drag', (phase) => {
     if (isOpen) return;
@@ -433,10 +459,10 @@ function guardPermissions() {
   const own = (contents) => !!win && !win.isDestroyed() && contents === win.webContents && isOwnPage(contents.getURL());
   session.defaultSession.setPermissionRequestHandler((contents, permission, done, details) => {
     const types = details?.mediaTypes || [];
-    done(permission === 'media' && own(contents) && details.isMainFrame === true && types.length === 1 && types[0] === 'audio');
+    done(VOICE && permission === 'media' && own(contents) && details.isMainFrame === true && types.length === 1 && types[0] === 'audio');
   });
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
-    permission === 'media' && own(contents) && details?.isMainFrame === true && details.mediaType === 'audio');
+    VOICE && permission === 'media' && own(contents) && details?.isMainFrame === true && details.mediaType === 'audio');
   session.defaultSession.setDevicePermissionHandler(() => false);
 }
 
@@ -449,9 +475,12 @@ else {
     app.dock?.hide();
     guardPermissions();
     const saved = readJSON('settings.json');
+    // Paying could be allowed for good in an older version. Never in this one.
+    if (Array.isArray(saved?.allowed)) saved.allowed = saved.allowed.filter((k) => KINDS.includes(k));
     for (const [key, value] of Object.entries(saved || {})) if (Object.hasOwn(checks, key) && checks[key](value)) settings[key] = value;
     nativeTheme.themeSource = argument('theme') || settings.theme;
     connectParts();
+    findLacks();
     register();
     createWindow();
     if (!shot) globalShortcut.register(SHORTCUT, () => (isOpen ? closeWindow() : openWindow()));

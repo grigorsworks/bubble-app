@@ -6,19 +6,34 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 const { BrainError } = require('./api');
 const mcp = require('./mcp-tools');
+const { cleanEnv } = require('../clean-env');
 
 const ARGUMENTS = ['-p', '--input-format=stream-json', '--output-format=stream-json', '--verbose',
   '--tools=', '--strict-mcp-config', '--setting-sources=', '--no-session-persistence', '--disable-slash-commands',
   '--allowedTools=mcp__bubble', '--effort=low', '--thinking=disabled', '--system-prompt=You are Bubble.'];
 
-function findClaude(environment = process.env) {
+/** Where installers put `claude`. An app started from a menu often doesn't get the PATH of the terminal. */
+function usualFolders(environment, home) {
+  const at = (...parts) => path.join(home, ...parts);
+  const list = [at('.local', 'bin'), at('.claude', 'local')];
+  if (process.platform === 'win32') return [...list, environment.APPDATA && path.join(environment.APPDATA, 'npm'), at('AppData', 'Roaming', 'npm')];
+  list.push('/usr/local/bin', '/usr/bin', '/opt/homebrew/bin', at('.npm-global', 'bin'), at('.bun', 'bin'), at('.volta', 'bin'));
+  const nvm = at('.nvm', 'versions', 'node');
+  try { list.push(...fs.readdirSync(nvm).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map((v) => path.join(nvm, v, 'bin'))); } catch { /* no nvm */ }
+  return list;
+}
+
+function findClaude(environment = process.env, home = os.homedir()) {
   const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
-  const folders = [...String(environment.PATH || environment.Path || '').split(path.delimiter), path.join(os.homedir(), '.local', 'bin')];
-  for (const folder of folders) {
+  const isFile = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+  for (const folder of [...String(environment.PATH || environment.Path || '').split(path.delimiter), ...usualFolders(environment, home)]) {
     if (!folder || !path.isAbsolute(folder)) continue;
     for (const name of names) {
       const file = path.join(folder, name);
-      try { if (fs.statSync(file).isFile()) return file; } catch { /* not here */ }
+      if (!isFile(file)) continue;
+      // Beside npm's claude.cmd lies the real program, which needs no command prompt.
+      const real = path.join(folder, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+      return name.endsWith('.cmd') && isFile(real) ? real : file;
     }
   }
   return null;
@@ -27,7 +42,7 @@ function findClaude(environment = process.env) {
 function childEnvironment(file) {
   // Settings of a Claude session Bubble was started from must not leak in.
   const env = {};
-  for (const [k, v] of Object.entries(process.env)) {
+  for (const [k, v] of Object.entries(cleanEnv())) {
     if (!k.startsWith('CLAUDE') || k === 'CLAUDE_CONFIG_DIR' || k === 'CLAUDE_CODE_OAUTH_TOKEN' || k.startsWith('CLAUDE_CODE_USE_')) env[k] = v;
   }
   const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';

@@ -47,11 +47,14 @@ const PROVIDERS = [
   ['deepseek', 'DeepSeek', 'DeepSeek models'], ['custom', 'Your server', 'Any OpenAI-compatible API'],
 ].map(([id, name, line, fallback]) => ({ id, name, line, fallback }));
 
+// Listening is off in this version, so nothing in the window offers it.
+const VOICE = false;
+
 const state = {
   open: false, chats: [], chat: null, search: '', menu: null, renaming: null, deleting: null,
   page: null, settingsPage: 'general', drafts: {}, busy: false, steps: [], ask: null, askShown: 0, error: '',
   settings: { provider: 'anthropic', connection: 'api', models: {}, theme: 'system' }, saved: new Set(), version: '',
-  voice: null, listening: false, writing: false, heard: '', voiceNote: '', spokenChat: null, timers: [],
+  voice: null, listening: false, writing: false, heard: '', voiceNote: '', spokenChat: null, timers: [], answer: '', address: '',
   tab: 'api', connecting: null, removing: null, picking: null, models: {}, note: {}, working: false, busyChat: null,
 };
 
@@ -90,6 +93,7 @@ function renderAskBox() {
   if (!state.open) {
     if (state.ask) parts.push(question());
     if (state.listening || state.writing || state.voiceNote) parts.push(heardBox());
+    if (!state.ask && !state.busy && state.answer) parts.push(answerBox());
     if (!state.ask && state.timers.length) parts.push(timerList());
   }
   box.replaceChildren(...parts);
@@ -99,6 +103,17 @@ function renderAskBox() {
     api.size(height ? 320 : 220, height ? 116 + height + 16 : 116);
   });
 }
+
+let answerTimer;
+/** The answer, or what went wrong, while the big window is closed. It goes away by itself. */
+function showAnswer(text) {
+  clearTimeout(answerTimer);
+  state.answer = String(text || '').trim();
+  if (state.answer) answerTimer = setTimeout(() => { state.answer = ''; renderAskBox(); }, 30000);
+  renderAskBox();
+}
+const answerBox = () => h('div', { class: 'answer', role: 'status' }, h('div', { class: 'text' }, markdown(state.answer)),
+  h('div', { class: 'row' }, h('button', { class: 'key small', onclick: () => api.open() }, 'Open chat'), h('button', { class: 'key small', onclick: () => showAnswer('') }, 'Close')));
 
 function question() {
   const ask = state.ask;
@@ -141,8 +156,8 @@ function pressable(el, clicked) {
   el.addEventListener('pointerup', end(true));
   el.addEventListener('pointercancel', end(false));
 }
-// The logo and the dots open the window; the pill's word starts and stops listening.
-const pillClick = () => (state.ask ? api.open() : talk());
+// The logo and the dots open the window; the pill's word too, or it starts and stops listening where there is voice.
+const pillClick = () => (state.ask || !VOICE ? api.open() : talk());
 pressable($('logo'), () => api.open());
 pressable($('pill'), pillClick);
 for (const [id, act] of [['logo', () => api.open()], ['word', pillClick]]) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } });
@@ -419,7 +434,7 @@ function buildChat() {
     if (state.busy) stopWork(); else send();
   } });
   micButton = h('button', { class: 'mic', onclick: talk }, icon('mic'));
-  main.replaceChildren(head, scroller, h('div', { class: 'composer-wrap' }, h('div', { id: 'heard-line' }), h('div', { class: 'composer' }, input, micButton, sendButton)));
+  main.replaceChildren(head, scroller, h('div', { class: 'composer-wrap' }, h('div', { id: 'heard-line' }), h('div', { class: 'composer' }, [input, VOICE && micButton, sendButton].filter(Boolean))));
   column = null;
   renderTranscript();
   renderSend();
@@ -462,6 +477,7 @@ async function deliver(text, spoken) {
   state.steps = [];
   state.ask = null; // A typed yes or no answers it; anything else replaces the task.
   state.busy = true;
+  showAnswer('');
   state.busyChat = state.chat.id;
   grow();
   renderTranscript(true);
@@ -653,8 +669,8 @@ function generalPage() {
     h('div', { class: 'card' },
       row('ai', 'AI & apps', aiSummary()),
       row('appearance', 'Appearance', theme === 'system' ? 'Follows your system' : theme === 'dark' ? 'Dark' : 'Light'),
-      row('voice', 'Voice', state.settings.speak === false ? 'Answers stay silent' : 'Reads answers aloud'),
-      row('permissions', 'Permissions', state.settings.allowAll ? 'Never asks' : state.settings.alwaysControl ? 'Control is always allowed' : 'Asks before it takes control'),
+      row('voice', 'Voice', !VOICE ? 'Not in this version yet' : state.settings.speak === false ? 'Answers stay silent' : 'Reads answers aloud'),
+      row('permissions', 'Permissions', state.settings.allowAll ? 'Asks only before paying' : state.settings.alwaysControl ? 'Control is always allowed' : 'Asks before it takes control'),
       row('updates', 'Updates', `Version ${state.version}`)),
     h('div', { class: 'card' }, toggle('Use a picture when text isn’t enough', 'Bubble reads the screen as text first, because pictures use much more of your AI allowance.', 'allowPictures')),
     h('div', { class: 'card' }, h('div', { class: 'split' }, h('div', {}, 'Show or hide the window'), h('div', {}, ['Ctrl', 'Alt', 'Space'].map((k) => h('span', { class: 'kbd' }, k))))),
@@ -670,9 +686,10 @@ function appearancePage() {
 }
 
 function permissionsPage() {
+  const lacks = state.settings.lacks || [];
   const text = state.settings.platform === 'linux' ? [
-    'To read the screen, Bubble uses your system’s accessibility service. It needs python3, python3-gi and gir1.2-atspi-2.0.',
-    'To click and type, it needs xdotool on X11, or ydotool or wtype on Wayland. Package names can differ a little on your system.',
+    ...(lacks.length ? ['Some packages are missing. Install these, then open Bubble again. Their names can differ a little on your system.', ...lacks] : ['Everything Bubble needs is installed.']),
+    'If a browser shows Bubble only its title, turn on accessibility in your system’s settings and open the browser again.',
   ] : state.settings.platform === 'win32' ? [
     'You don’t need to turn anything on. Windows lets Bubble read the screen, click and type.',
     'Windows does not let it control apps that run as administrator.',
@@ -681,7 +698,7 @@ function permissionsPage() {
     text.map((t) => h('div', {}, t)),
     hint('Bubble only looks while it’s working for you.'),
     h('hr'),
-    toggle('Always allow control', 'Bubble clicks and types without asking first. It still asks before it buys, sends or deletes something.', 'alwaysControl'),
+    toggle('Always allow control', 'Bubble clicks and types without asking first. It still asks before it pays, sends or deletes something.', 'alwaysControl'),
     hint('It never types passwords or payment details, and never changes security settings.'),
     h('hr'),
     h('div', { class: 'split' }, h('div', {}, h('div', {}, 'Allow everything without asking')),
@@ -690,7 +707,7 @@ function permissionsPage() {
         if (on) await set('alwaysControl', true);
         await set('allowAll', on);
       } })),
-    h('div', { class: 'warning' }, 'Bubble also sends, buys, deletes and closes without asking. A page or message it reads could trick it into doing that, so leave this off unless you watch it work. It still never types passwords or card numbers. Switching this off also makes it ask again for everything you chose “Always allow” for.'));
+    h('div', { class: 'warning' }, 'Bubble also sends, deletes and closes without asking. Only before paying it still asks, every time. A page or message it reads could trick it into doing that, so leave this off unless you watch it work. It still never types passwords or card numbers. Switching this off also makes it ask again for everything you chose “Always allow” for.'));
 }
 
 function voiceStatus() {
@@ -702,6 +719,7 @@ function voiceStatus() {
 }
 
 function voicePage() {
+  if (!VOICE) return h('div', { class: 'card' }, h('div', {}, 'Voice isn’t in this version yet.'), hint('Type what you need. Bubble answers in writing.'));
   const v = state.voice;
   const bar = v?.downloading && h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.floor((v.progress || 0) * 100)) }, h('i'));
   if (bar) bar.firstChild.style.width = `${Math.max(0, Math.min(1, v.progress || 0)) * 100}%`;
@@ -731,7 +749,7 @@ function voicePage() {
 }
 
 async function loadVoice() {
-  if (!api.voice) return;
+  if (!VOICE || !api.voice) return;
   try { state.voice = await api.voice.status(); } catch {}
   if (state.page === 'settings' && state.open) buildSettings();
 }
@@ -798,18 +816,19 @@ function tile(p) {
 }
 
 function keyForm(p, title, go, isNew) {
-  const address = p.id === 'custom' && h('input', { type: 'text', placeholder: 'https://your-server/v1', 'aria-label': 'Server address', value: state.settings.baseUrl || '', spellcheck: 'false', autocomplete: 'off' });
-  const key = h('input', { type: 'password', placeholder: 'Paste your API key', 'aria-label': `${p.name} API key`, autocomplete: 'off', spellcheck: 'false' });
+  const address = p.id === 'custom' && h('input', { type: 'text', placeholder: 'https://your-server/v1', 'aria-label': 'Server address', value: state.address || state.settings.baseUrl || '', spellcheck: 'false', autocomplete: 'off' });
+  const key = h('input', { type: 'password', placeholder: p.id === 'custom' ? 'API key, if it needs one' : 'Paste your API key', 'aria-label': `${p.name} API key`, autocomplete: 'off', spellcheck: 'false' });
   const submit = async () => {
     if (state.working) return;
     delete state.note[p.id];
     if (address) {
       const url = address.value.trim().replace(/\/+$/, '');
       if (!/^https?:\/\/\S+$/.test(url)) { state.note[p.id] = 'Type the address, starting with https://'; return buildSettings(); }
+      state.address = url;
       state.settings = await api.settings.set('baseUrl', url);
     }
     // Straight to the key store, then gone from the page.
-    const saving = api.keys.save(p.id, key.value);
+    const saving = address && !key.value.trim() ? Promise.resolve({ ok: true }) : api.keys.save(p.id, key.value);
     key.value = '';
     state.working = p.id;
     button.disabled = true;
@@ -822,6 +841,8 @@ function keyForm(p, title, go, isNew) {
         if (isNew) await api.keys.remove(p.id);
       } else await useModels(p, list.models);
     }
+    // An address that doesn't answer isn't a connection.
+    if (address && isNew && !result.ok) state.settings = await api.settings.set('baseUrl', '');
     state.working = false;
     if (result.ok) {
       state.connecting = null;
@@ -868,6 +889,7 @@ function providerCard(p) {
         h('button', { class: 'key small', onclick: () => { state.removing = null; buildSettings(); } }, 'Keep it'),
         h('button', { class: 'key small danger', onclick: async () => {
           const result = await api.keys.remove(p.id);
+          if (p.id === 'custom') { state.address = ''; state.settings = await api.settings.set('baseUrl', ''); }
           state.removing = null;
           if (!result.ok) state.note[p.id] = result.error;
           await loadKeys();
@@ -926,8 +948,10 @@ async function setOpen(open) {
     $('ask-box').replaceChildren();
     win.hidden = false;
     showPage(state.page || 'chat');
+    showAnswer('');
     renderSideTimers();
     loadVoice();
+    if (state.settings.platform === 'linux') api.lacks().then((s) => { state.settings = s; if (state.page === 'settings' && state.settingsPage === 'permissions') buildSettings(); }).catch(() => {});
     requestAnimationFrame(() => requestAnimationFrame(() => win.classList.add('shown')));
     if (still) win.classList.add('shown');
     await Promise.all([loadChats(), loadKeys(), api.settings.get().then((s) => { state.settings = s; })]);
@@ -981,6 +1005,10 @@ api.on('busy', async (busy) => {
     }
     if (state.open) renderChats();
   }
+  if (!busy && was && !state.open) {
+    const reply = messagesOf(state.chat).at(-1);
+    if (state.error || (reply && !fromUser(reply))) showAnswer(state.error || textOf(reply));
+  }
   renderAll();
   if (!busy) readAloud();
 });
@@ -1027,6 +1055,7 @@ api.on('ask', (ask) => {
 });
 api.on('error', (text) => {
   state.error = String(text || '');
+  if (!state.open) showAnswer(state.error);
   renderTranscript(true);
 });
 

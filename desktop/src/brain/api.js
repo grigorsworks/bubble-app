@@ -323,7 +323,7 @@ function conversation({ conn, key, model, system, tools, history, silence = 1200
       return await (claude ? readAnthropic : readChat)(events(res.body, touch), conn);
     } catch (e) {
       if (signal.aborted) throw signal.reason;
-      if (quiet.signal.aborted) throw new BrainError('The AI stopped answering.', 'net');
+      if (quiet.signal.aborted) throw new BrainError('The AI stopped answering. Try again.', 'silent');
       if (e instanceof BrainError) throw e;
       throw new BrainError(`I can't reach ${conn.name}. Check your internet connection and try again.`, 'net');
     } finally { clearTimeout(timer); }

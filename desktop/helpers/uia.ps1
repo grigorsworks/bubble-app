@@ -196,6 +196,11 @@ public static class Hands {
             SetForegroundWindow(h);
         } finally { if (joined) AttachThreadInput(me, other, false); }
         for (int i = 0; i < 20 && GetForegroundWindow() != h; i++) Thread.Sleep(10);
+        if (GetForegroundWindow() == h) return true;
+        // Windows only lets the program with the latest input choose the front window. An empty mouse move, which goes nowhere, makes that Bubble.
+        Send(new INPUT[] { Mouse(0, 0) });
+        SetForegroundWindow(h);
+        for (int i = 0; i < 20 && GetForegroundWindow() != h; i++) Thread.Sleep(10);
         return GetForegroundWindow() == h;
     }
 

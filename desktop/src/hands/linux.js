@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const readline = require('readline');
+const { cleanEnv } = require('../clean-env');
 
 const TIMEOUTS = { snapshot: 9000, press: 6000, focus: 4000, reveal: 6000, same: 4000 };
 const running = new Set(); // input and screenshot programs that stop() ends
@@ -19,22 +20,6 @@ let lastInputAt = 0;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// An AppImage puts its own folders first in these; the system's programs must not load libraries from there.
-function cleanEnv() {
-  const env = { ...process.env };
-  const own = env.APPDIR;
-  if (own) {
-    for (const key of ['LD_LIBRARY_PATH', 'PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR', 'GI_TYPELIB_PATH', 'PYTHONPATH']) {
-      if (env[key] === undefined) continue;
-      const kept = env[key].split(':').filter((d) => d && !d.startsWith(own)).join(':');
-      if (kept) env[key] = kept; else delete env[key];
-    }
-    if ((env.PYTHONHOME || '').startsWith(own)) delete env.PYTHONHOME;
-  }
-  // xdotool and wtype read their text in the language setting of the system; without UTF-8, é stops them.
-  if (!/utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '')) env.LC_ALL = 'C.UTF-8';
-  return env;
-}
 const isWayland = () => process.env.XDG_SESSION_TYPE === 'wayland' || !!process.env.WAYLAND_DISPLAY;
 
 // ---------- the AT-SPI helper ----------
@@ -567,6 +552,11 @@ function launch(file, args) {
   });
 }
 
+async function openUrl(url) {
+  if (!onPath('xdg-open')) throw new Error('To open links, Bubble needs xdg-open. Install the package xdg-utils.');
+  await launch('xdg-open', [url]);
+}
+
 async function openApp(name) {
   const wanted = String(name).trim();
   if (!wanted) throw new Error('Which app?');
@@ -574,8 +564,7 @@ async function openApp(name) {
     let url;
     try { url = new URL(wanted); } catch { url = null; }
     if (!url || !['http:', 'https:'].includes(url.protocol)) throw new Error('I can only open web addresses that start with http or https.');
-    if (!onPath('xdg-open')) throw new Error('To open links, Bubble needs xdg-open. Install the package xdg-utils.');
-    await launch('xdg-open', [url.href]);
+    await openUrl(url.href);
     return;
   }
   const app = findApp(wanted);
@@ -640,4 +629,26 @@ function stop() {
   if (helper) endHelper(helper, 'Stopped.');
 }
 
-module.exports = { snapshot, press, reveal, clickAt, typeText, keys, scroll, openApp, capture, stop, userTouched };
+/** What has to be installed before Bubble can work here, one plain sentence each. Nothing is changed or installed. */
+async function missing() {
+  const out = [];
+  const can = await new Promise((resolve) => {
+    execFile(python(), ['-c', "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"], { timeout: 8000, env: cleanEnv() },
+      (err) => resolve(!err ? 'yes' : err.code === 'ENOENT' ? 'no python' : 'no atspi'));
+  });
+  if (can === 'no python') out.push('To read windows: the package python3.');
+  if (can !== 'yes') out.push('To read windows: the packages python3-gi and gir1.2-atspi-2.0.');
+  if (!isWayland()) {
+    if (!onPath('xdotool')) out.push('To click and type: the package xdotool.');
+    if (!onPath('xprop') || !onPath('xwininfo')) out.push('To find windows: the package x11-utils.');
+  } else {
+    if (!onPath('ydotool')) out.push('To click: the package ydotool, version 1.0 or newer, with its service ydotoold running.');
+    if (!onPath('wtype') && !onPath('ydotool')) out.push('To type: the package wtype or ydotool.');
+  }
+  if (!onPath('gtk-launch') && !onPath('gio')) out.push('To open apps: the package libgtk-3-bin.');
+  if (!onPath('xdg-open')) out.push('To open links: the package xdg-utils.');
+  if (!['import', 'scrot', 'gnome-screenshot', 'grim', 'spectacle'].some(onPath)) out.push('To look at pictures of a window: the package gnome-screenshot.');
+  return out;
+}
+
+module.exports = { snapshot, press, reveal, clickAt, typeText, keys, scroll, openApp, openUrl, capture, stop, userTouched, missing };

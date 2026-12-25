@@ -49,14 +49,20 @@ function startClock(id, w) {
   }, w.time);
 }
 
+function helperEnv() {
+  const env = { ...process.env, BUBBLE_PID: String(process.pid) }; // Bubble's own windows are never read or clicked.
+  // Started from PowerShell 7, this names modules that Windows' own PowerShell can't load.
+  for (const key of Object.keys(env)) if (key.toUpperCase() === 'PSMODULEPATH') delete env[key];
+  return env;
+}
+
 function start() {
   if (child) return child;
   const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const proc = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helperPath()], {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
-    // Bubble's own windows are never read or clicked.
-    env: { ...process.env, BUBBLE_PID: String(process.pid) },
+    env: helperEnv(),
   });
   child = proc;
   trouble = '';

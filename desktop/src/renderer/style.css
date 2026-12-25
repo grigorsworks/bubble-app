@@ -278,3 +278,6 @@ svg.icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-w
 .warning { font-size: 12px; color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 40%, transparent); border-radius: 4px; padding: 9px 11px; }
 /* A cream ring on the cream sidebar needs the shadow of the official light logo to be seen. */
 @media (prefers-color-scheme: light) { .brand .saturn .body { filter: drop-shadow(0 .6px 1px rgba(0, 0, 0, .5)); } }
+.answer { font-size: 13px; background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 10px 12px; color: var(--ink); overflow-wrap: anywhere; animation: rise var(--fast) var(--ease); }
+.answer .text { max-height: 230px; overflow-y: auto; user-select: text; }
+.answer .row { margin-top: 10px; }

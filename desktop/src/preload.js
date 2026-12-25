@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld('bubble', {
   send: invoke('send'), stop: invoke('stop'), answer: invoke('answer'),
   settings: { get: invoke('settings:get'), set: invoke('settings:set') },
   keys: { save: invoke('keys:save'), has: invoke('keys:has'), remove: invoke('keys:remove') },
-  models: invoke('models:list'),
+  models: invoke('models:list'), lacks: invoke('lacks'),
   voice: { status: invoke('voice:status'), download: invoke('voice:download'), cancel: invoke('voice:cancel'), transcribe: invoke('voice:transcribe') },
   timers: { list: invoke('timers:list'), cancel: invoke('timers:cancel') },
   copy: invoke('copy'),
