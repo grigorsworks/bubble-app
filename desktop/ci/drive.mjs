@@ -232,8 +232,9 @@ const ui = {
   stopButton: () => page.run(`(() => { const b = document.querySelector('[aria-label="Stop"]:not([hidden])'); b?.click(); return !!b; })()`),
 };
 
-/** Opens and closes 60 times: 20 idle, 20 while Bubble works, 20 with a question waiting. Counted straight after each one
-    ends, before the page repairs anything. Then the same with the old rule put back, to know that this test can see it. */
+/** Opens and closes 60 times: 20 idle, 20 while Bubble works, 20 with a question waiting. Good is only what can be seen,
+    takes a click in its middle and, in the open window, takes the keyboard. Counted by kind straight after each one
+    ends, before the page repairs anything (hiddenParts in app.js). Then the same with the old rule put back, to know that this test can see it. */
 async function openings() {
   const turn = (what, open, newChat) => page.run(`(async () => {
     if (state.open === ${open}) return { missing: [], skipped: true };
@@ -276,7 +277,7 @@ async function openings() {
   const now = await sixty();
   console.log(`  INSIDE HIDDEN ${now.text}`);
   // A sheet of its own: the page's rules don't allow a <style>.
-  await page.run(`(() => { const old = new CSSStyleSheet(); old.replaceSync('#closed.away, #closed.blank, #window.waiting { visibility: hidden; } #closed.away, #closed.blank { display: flex !important; } #window.waiting { opacity: 1 !important; } #window.waiting::after { content: none !important; }');
+  await page.run(`(() => { const old = new CSSStyleSheet(); old.replaceSync('#closed.away, #closed.blank, #window.waiting { visibility: hidden; } #closed.away, #closed.blank { display: flex !important; } #window.waiting { opacity: 1 !important; clip-path: none !important; }');
     document.adoptedStyleSheets = [old]; })()`);
   let old = { bad: 0, text: 'not measured' };
   try { old = await sixty(); } catch (e) { old.text = `not measured: ${e.message.slice(0, 200)}`; } finally {

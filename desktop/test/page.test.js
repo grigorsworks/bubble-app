@@ -32,12 +32,16 @@ class Node {
   get look() {
     let visibility = 'visible';
     for (let n = this; n; n = n.up) { if (n.style.visibility) { visibility = n.style.visibility; break; } if (n.stuck) { visibility = 'hidden'; break; } }
-    return { visibility, opacity: this.style.opacity ?? this.opacity ?? (this.classList.contains('waiting') ? '0' : '1') };
+    return { visibility, opacity: this.style.opacity ?? this.opacity ?? (this.classList.contains('waiting') ? '0' : '1'),
+      clipPath: this.classList.contains('waiting') ? 'inset(50%)' : 'none', pointerEvents: this.style['pointer-events'] || (this.dead ? 'none' : 'auto') };
   }
   get out() { if (this.look.visibility !== 'visible') return true; for (let n = this; n; n = n.up) if (n.look.opacity === '0') return true; return false; }
   get isConnected() { let n = this; while (n.up) n = n.up; return n.tagName === 'DOCUMENT'; }
   remove() { if (this.up) this.up.kids = this.up.kids.filter((k) => k !== this); this.up = null; }
-  focus() {} select() {} scrollIntoView() {} setPointerCapture() {}
+  contains(n) { for (; n; n = n.up) if (n === this) return true; return false; }
+  focus() { let n = this; while (n.up) n = n.up; if (!n.deaf) n.activeElement = this; }
+  blur() { let n = this; while (n.up) n = n.up; if (n.activeElement === this) n.activeElement = null; }
+  select() {} scrollIntoView() {} setPointerCapture() {}
   getBoundingClientRect() { return { x: 0, y: 0, left: 0, bottom: 0, width: 100, height: 100 }; }
   animate() { return { finished: Promise.resolve(), cancel() {} }; }
   all() { return this.kids.flatMap((k) => [k, ...k.all()]); }
@@ -61,6 +65,8 @@ async function start(waiting = null) {
   doc.querySelector('#pill-stop').hidden = doc.querySelector('#window').hidden = true;
   doc.createElement = (tag) => new Node(tag);
   doc.getElementById = (id) => doc.querySelector(`#${id}`);
+  // The window or the bubble, whichever is there; the bare page when that one lets clicks through.
+  doc.elementFromPoint = () => { const el = doc.querySelector('#window').hidden ? doc.querySelector('#logo') : doc.querySelector('#inside'); return el.look.pointerEvents === 'none' ? root : el; };
   const chats = [{ id: 'old', title: 'Old chat', updated: 1, messages: [{ id: 'm', fromUser: true, text: 'Earlier', sent: 1 }] }];
   const copy = (v) => (v ? JSON.parse(JSON.stringify(v)) : null);
   const events = {}, sent = [], answers = [], held = {};
@@ -297,8 +303,8 @@ test('the inside stays hidden after opening, no question: it is counted, shown, 
   const inside = page.doc.querySelector('#inside');
   inside.stuck = true;
   await page.tell('open', { open: true, round: 4, spot: SPOT });
-  assert.equal(page.run("turned.missing.join()"), 'inside');
-  assert.match(notes(page), /HIDDEN inside/);
+  assert.equal(page.run("turned.missing.join()"), 'inside hidden');
+  assert.match(notes(page), /HIDDEN inside hidden/);
   assert.ok(!inside.out);
   inside.stuck = false;
   await page.tell('open', { open: false, round: 5, spot: SPOT });
@@ -324,7 +330,7 @@ test('the pill stays hidden after closing: it is counted and shown, also the que
   page.ask();
   page.doc.querySelector('#pill').stuck = page.doc.querySelector('#ask-box').stuck = true;
   await page.tell('open', { open: false, round: 3, spot: SPOT });
-  assert.match(page.run("turned.missing.join()"), /pill,ask-box/);
+  assert.match(page.run("turned.missing.join()"), /pill hidden,ask-box hidden/);
   assert.ok(!page.doc.querySelector('#pill').out);
   assert.equal(page.inSight, 1);
 });
@@ -342,4 +348,43 @@ test('a question that is only just fading in is no fault; one that stays clear i
   page.run('checkAsk()');
   assert.equal(page.run('mends'), 1);
   assert.equal(page.inSight, 1);
+});
+test('a window that shows but takes no clicks is a fault too, with and without a question', async () => {
+  const page = await start();
+  const inside = page.doc.querySelector('#inside');
+  page.tell('open', { open: false, round: 3, spot: SPOT });
+  await tick(560);
+  inside.dead = true;
+  await page.tell('open', { open: true, round: 4, spot: SPOT });
+  assert.equal(page.run('turned.missing.join()'), 'inside takes no clicks');
+  assert.equal(inside.look.pointerEvents, 'auto');
+  page.run('unforce()');
+  page.type('Click Proceed');
+  await tick(20);
+  page.ask();
+  assert.equal(page.run('mends'), 1);
+  assert.equal(inside.look.pointerEvents, 'auto');
+});
+test('while the window waits nothing in it gets the keyboard; when it shows, the message box does', async () => {
+  const page = await start();
+  page.tell('open', { open: false, round: 3, spot: SPOT });
+  await tick(560);
+  page.doc.activeElement = null;
+  page.run('innerWidth = 10'); // the real window hasn't grown yet, so it waits
+  const opened = page.tell('open', { open: true, round: 4, spot: SPOT });
+  await tick(120);
+  assert.ok(page.doc.querySelector('#window').classList.contains('waiting'));
+  assert.equal(page.doc.activeElement, null);
+  await opened;
+  assert.equal(page.doc.activeElement?.tagName, 'TEXTAREA');
+  assert.equal(page.run('turned.missing.join()'), '');
+});
+test('a message box that can’t take the keyboard is counted', async () => {
+  const page = await start();
+  page.tell('open', { open: false, round: 3, spot: SPOT });
+  await tick(560);
+  page.doc.activeElement = null;
+  page.doc.deaf = true;
+  await page.tell('open', { open: true, round: 4, spot: SPOT });
+  assert.equal(page.run('turned.missing.join()'), 'message box takes no keys');
 });

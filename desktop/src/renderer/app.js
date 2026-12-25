@@ -455,7 +455,7 @@ function buildChat() {
   renderTranscript();
   renderSend();
   renderMic();
-  setTimeout(() => { grow(); input?.focus(); }, 40);
+  setTimeout(() => { grow(); if (!win.classList.contains('waiting')) input?.focus(); }, 40); // opening() gives it when the window shows
 }
 
 function grow() {
@@ -998,13 +998,29 @@ const moves = (el) => el.getAnimations().some((a) => a.playState === 'running');
 const around = (el) => { const list = []; for (let n = el; n; n = n.parentElement) list.unshift(n); return list; };
 /** Clear on purpose or by a fault; not one that is only just fading in. */
 const clear = (el) => Number(getComputedStyle(el).opacity) === 0 && !moves(el);
-const inSight = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' && !around(el).some(clear);
+const shows = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' && !around(el).some(clear);
+/** Drawn, but a click in its middle would go through the whole window or bubble. Outside the real window nobody can tell. */
+function dead(el) {
+  const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+  if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+  return !(el.closest('#closed') || $('inside')).contains(document.elementFromPoint(x, y));
+}
+/** Can be seen and pressed. While the window opens or closes nothing can be pressed yet, so then only seeing counts. */
+const inSight = (el) => shows(el) && (turning > 0 || !dead(el));
+/** The message box, or something else in the window, has the keyboard or can take it. */
+function takesKeys() {
+  if (state.page !== 'chat' || !input || state.deleting) return true;
+  if ($('inside').contains(document.activeElement)) return true;
+  input.focus();
+  return document.activeElement === input;
+}
 
 /** What has to be seen now that the window is open or closed. */
 const shownParts = () => (state.open ? [win, $('inside')] : [$('logo'), $('pill'), ...($('ask-box').firstChild ? [$('ask-box')] : [])]);
 function hiddenParts() {
-  const names = shownParts().filter((el) => !inSight(el)).map((el) => el.id);
+  const names = shownParts().flatMap((el) => (!shows(el) ? [`${el.id} hidden`] : el !== win && dead(el) ? [`${el.id} takes no clicks`] : []));
   if (state.open && !main.firstChild) names.push('nothing in the window');
+  if (state.open && !takesKeys()) names.push('message box takes no keys');
   return names;
 }
 /** What unhide() has set on elements. Taken away when the window next opens or closes. */
@@ -1014,6 +1030,8 @@ function unhide(el) {
     const force = (name, value) => { n.style.setProperty(name, value); forced.push([n, name]); note('unhidden', `${n.id || n.className} ${name}`); };
     if (getComputedStyle(n).visibility !== 'visible') force('visibility', 'visible');
     if (clear(n)) force('opacity', '1');
+    if (getComputedStyle(n).clipPath !== 'none') force('clip-path', 'none');
+    if (n === el && getComputedStyle(n).pointerEvents === 'none') force('pointer-events', 'auto');
   }
 }
 function unforce() { for (const [el, name] of forced) el.style.removeProperty(name); forced = []; }
@@ -1265,8 +1283,9 @@ function morph(back) {
   ];
 }
 
-// Nothing is typed into a window that can't be seen yet.
-addEventListener('keydown', (e) => { if (win.classList.contains('waiting') && e.key !== 'Escape') { e.preventDefault(); e.stopPropagation(); } }, true);
+// No key does anything in a window that can't be seen yet, and nothing in it takes the keyboard.
+addEventListener('keydown', (e) => { if (win.classList.contains('waiting')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+win.addEventListener('focusin', (e) => { if (win.classList.contains('waiting')) e.target.blur(); });
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !state.open) return;
   if (state.listening) { Ear()?.drop?.(); state.heard = ''; }
