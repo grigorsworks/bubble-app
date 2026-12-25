@@ -412,6 +412,7 @@ async function newChat() {
 
 function showPage(page) {
   state.page = page;
+  api.page(page);
   state.connecting = state.removing = state.picking = null;
   if (page === 'chat') buildChat(); else buildSettings();
   renderChats();
@@ -419,13 +420,16 @@ function showPage(page) {
 
 // ---------- Chat ----------
 
+// What is typed but not sent stays, also before there is any chat.
+const draftKey = () => state.chat?.id || 'new';
+
 function buildChat() {
   head = h('div', { class: 'chathead drag' });
   scroller = h('div', { id: 'scroll' });
   input = h('textarea', { rows: '1', placeholder: 'Ask for anything', 'aria-label': 'Message',
-    oninput: () => { if (state.chat) state.drafts[state.chat.id] = input.value; grow(); renderSend(); },
+    oninput: () => { state.drafts[draftKey()] = input.value; grow(); renderSend(); },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } });
-  input.value = state.drafts[state.chat?.id] || '';
+  input.value = state.drafts[draftKey()] || '';
   let flipped = 0;
   sendButton = h('button', { onclick: () => {
     // The button has only just changed its meaning, so this click was meant for the old one.
@@ -467,11 +471,11 @@ async function send() {
 /** Typed or spoken, a request goes the same way. Answers to spoken ones are read aloud. */
 async function deliver(text, spoken) {
   Ear()?.hush?.();
+  if (!spoken) state.drafts[draftKey()] = '';
   if (!state.chat) state.chat = await api.chats.create();
   state.chat.messages ||= [];
   state.chat.messages.push({ fromUser: true, text, sent: Date.now(), local: true });
   state.chat.title ||= text.slice(0, 60);
-  if (!spoken) state.drafts[state.chat.id] = '';
   state.spokenChat = spoken ? state.chat.id : null;
   state.error = '';
   state.steps = [];
@@ -612,7 +616,7 @@ function welcome() {
     h('p', {}, 'Type it. Here are a few to try.'),
     h('div', { class: 'examples' }, examples.map((text) => h('button', { onclick: () => {
       input.value = text;
-      if (state.chat) state.drafts[state.chat.id] = text;
+      state.drafts[draftKey()] = text;
       grow();
       renderSend();
       input.focus();

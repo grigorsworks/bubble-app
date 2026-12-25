@@ -6,6 +6,7 @@ const os = require('os');
 const { EventEmitter } = require('events');
 const { fileURLToPath } = require('url');
 const files = require('./brain/files');
+const { Fold } = require('./fold');
 
 // Linux: Wayland lets no app place its own window, so Bubble runs through XWayland.
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
@@ -43,6 +44,8 @@ let dragFrom = null;
 let closing = null;
 let assistant, store, hands, keys, voice, timers, notes;
 let settings = { theme: 'system', connection: 'api', provider: 'anthropic', models: {}, baseUrl: '', allowPictures: true, alwaysControl: false, allowed: [], allowAll: false, speak: true };
+
+const fold = new Fold({ isFocused: () => !!win && !win.isDestroyed() && win.isFocused(), fold: closeWindow });
 
 const file = (name) => path.join(app.getPath('userData'), name);
 const readJSON = (name) => { try { return files.readJSON(file(name), (v) => v && typeof v === 'object' && !Array.isArray(v)); } catch { return null; } };
@@ -139,6 +142,7 @@ function connectParts() {
   }
   assistant ||= standInAssistant();
   assistant.on('settings', () => tell('settings', shownSettings()));
+  assistant.on('busy', (busy) => fold.working(!!busy)); // first, so that the page knows the window is closed when the answer comes
   for (const name of ['message', 'step', 'ask', 'busy', 'error']) {
     assistant.on(name, (value) => tell(name, name === 'error' ? String(value?.message || value) : value));
   }
@@ -191,6 +195,7 @@ function openWindow() {
   closing = null;
   if (!isOpen) {
     isOpen = true;
+    fold.opened();
     if (process.platform !== 'linux') win.setFocusable(true);
     tell('open', true);
     place(openBounds());
@@ -201,6 +206,7 @@ function openWindow() {
 function closeWindow() {
   if (!win || !isOpen) return;
   isOpen = false;
+  fold.closed();
   tell('open', false);
   // The window fades inside first, then shrinks.
   closing = setTimeout(() => {
@@ -258,6 +264,8 @@ function createWindow() {
       devTools: !app.isPackaged,
     },
   });
+  win.on('blur', () => fold.blurred());
+  win.on('focus', () => fold.focused());
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setMenu(null);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -422,6 +430,8 @@ function register() {
       writeJSON('window.json', anchor);
     }
   });
+
+  listen('window:page', (page) => { fold.page = page === 'settings' ? 'settings' : 'chat'; });
 
   // The closed window grows for the question box and shrinks again.
   listen('window:size', (width, height) => {
