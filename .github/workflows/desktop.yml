@@ -29,8 +29,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows, os: windows-2025, script: "dist:win", file: Bubble-Windows.exe }
-          - { name: Linux, os: ubuntu-24.04, script: "dist:linux", file: Bubble-Linux.AppImage }
+          - { name: Windows, os: windows-2025, script: "dist:win", file: Bubble-Windows.exe, files: Bubble-Windows.exe }
+          - { name: Linux, os: ubuntu-24.04, script: "dist:linux", file: Bubble-Linux.deb, files: "Bubble-Linux.deb Bubble-Linux.AppImage" }
     defaults:
       run:
         shell: bash
@@ -53,7 +53,7 @@ jobs:
       - name: Build
         run: |
           npm run ${{ matrix.script }}
-          cd dist && sha256sum ${{ matrix.file }} | tee ${{ matrix.file }}.sha256
+          cd dist && for f in ${{ matrix.files }}; do sha256sum "$f" | tee "$f.sha256"; done
       - name: Parse and try the Windows helper (PowerShell 5.1)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: powershell
@@ -77,8 +77,10 @@ jobs:
         with:
           name: ${{ matrix.name }}-app-unsigned
           path: |
-            desktop/dist/${{ matrix.file }}
-            desktop/dist/${{ matrix.file }}.sha256
+            desktop/dist/Bubble-*.exe
+            desktop/dist/Bubble-*.deb
+            desktop/dist/Bubble-*.AppImage
+            desktop/dist/Bubble-*.sha256
           if-no-files-found: error
       - name: What the test needs (Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
@@ -92,6 +94,8 @@ jobs:
       - name: Try the built app (Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         timeout-minutes: 25
+        env:
+          BUBBLE_APPIMAGE: dist/Bubble-Linux.AppImage
         run: |
           mkdir -p proof
           export NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge ACCESSIBILITY_ENABLED=1

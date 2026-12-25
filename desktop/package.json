@@ -11,7 +11,7 @@
   "scripts": {
     "start": "electron .",
     "dist:win": "electron-builder --win nsis --x64 -p never",
-    "dist:linux": "electron-builder --linux AppImage --x64 -p never"
+    "dist:linux": "electron-builder --linux AppImage deb --x64 -p never"
   },
   "dependencies": {
     "tesseract.js": "^6.0.0"
@@ -64,6 +64,12 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "category": "Utility",
@@ -77,6 +83,30 @@
     ],
     "toolsets": {
       "appimage": "1.0.3"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "python3",
+        "python3-gi",
+        "gir1.2-atspi-2.0",
+        "at-spi2-core",
+        "xdotool",
+        "x11-utils",
+        "libgtk-3-bin",
+        "imagemagick"
+      ],
+      "recommends": [
+        "xprintidle"
+      ]
     }
   }
 }

@@ -1,7 +1,8 @@
 // Drives the BUILT app on GitHub's Windows and Ubuntu computers with a pretend AI.
 // The window is worked through Chromium's standard remote debugging switch; the app has no
 // test door of its own. Every step runs, also after a failure, and ends in a table.
-//   node ci/drive.mjs <built file> <proof folder>        (BUBBLE_FROM_SOURCE=1 runs the source)
+//   node ci/drive.mjs <installer or .deb> <proof folder>   (BUBBLE_FROM_SOURCE=1 runs the source)
+// On Linux the whole test runs on the installed .deb; BUBBLE_APPIMAGE names the AppImage for its two steps.
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -42,6 +43,16 @@ function end(child) {
   try { if (WIN) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else process.kill(-child.pid, 'SIGKILL'); } catch {}
 }
 const dataFolder = () => (WIN ? path.join(process.env.APPDATA, 'Bubble') : path.join(os.homedir(), '.config', 'Bubble'));
+
+// ---------- Ubuntu's block on the sandbox ----------
+const BLOCK = 'kernel.apparmor_restrict_unprivileged_userns';
+const root = (...args) => execFileSync('sudo', args, { encoding: 'utf8', timeout: 280000, env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' } });
+const blockIs = () => spawnSync('sysctl', ['-n', BLOCK], { encoding: 'utf8' }).stdout.trim() || 'not there';
+/** Only on GitHub's computer, which is thrown away afterwards. */
+function block(on) { if (process.env.GITHUB_ACTIONS) root('sysctl', '-w', `${BLOCK}=${on ? 1 : 0}`); }
+/** The command lines of the running programs whose path holds `what`. */
+const running = (what) => spawnSync('pgrep', ['-af', what], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+const DEB_PARTS = ['/opt/Bubble', '/usr/bin/bubble', '/usr/share/applications/bubble.desktop', '/etc/apparmor.d/bubble'];
 
 // ---------- the window ----------
 async function until(what, fn, ms = 30000) {
@@ -126,7 +137,7 @@ function step(name, fn, ms = 120000) {
   return (async () => {
     let timer;
     // One crash must not hide the steps after it: the app is started again.
-    if (page && gone() && !['Quit', 'Uninstall, and what is left'].includes(name)) {
+    if (page && gone() && !/^(Quit|Uninstall|AppImage)/.test(name)) {
       try { page.socket.close(); await startApp(); } catch (e) { console.log(`could not start again: ${e.message}`); }
     }
     try {
@@ -228,12 +239,19 @@ async function main() {
 
   await step('Install', async () => {
     if (SOURCE) return 'skipped: running the source';
-    if (!WIN) { fs.chmodSync(built, 0o755); return 'an AppImage needs no install'; }
+    if (!WIN) {
+      block(true); // as on a person's Ubuntu
+      root('apt-get', 'install', '-y', built);
+      exe = '/opt/Bubble/bubble';
+      const missing = DEB_PARTS.filter((f) => !fs.existsSync(f));
+      must(!missing.length, `not there after the install: ${missing.join(', ')}`);
+      return 'the .deb, with what it needs';
+    }
     execFileSync(built, ['/S'], { timeout: 100000 });
     const base = path.join(process.env.LOCALAPPDATA, 'Programs');
     exe = await until('Bubble.exe', () => fs.readdirSync(base).map((d) => path.join(base, d, 'Bubble.exe')).find((f) => fs.existsSync(f)), 60000);
     return exe.replace(process.env.LOCALAPPDATA, '%LOCALAPPDATA%');
-  });
+  }, 300000);
   await step('Start and show the window', async () => {
     await startApp();
     must((await page.run(`!!document.querySelector('#logo')`)), 'no logo in the window');
@@ -244,11 +262,13 @@ async function main() {
     return v;
   });
   await step('Sandbox stays on', async () => {
-    if (WIN || process.platform !== 'linux') return 'Windows: default';
-    const flags = spawnSync('pgrep', ['-af', 'remote-debugging-port'], { encoding: 'utf8' }).stdout;
-    const limit = spawnSync('sysctl', ['-n', 'kernel.apparmor_restrict_unprivileged_userns'], { encoding: 'utf8' }).stdout.trim() || 'not there';
-    must(!/--no-sandbox/.test(flags), `the AppImage switched the sandbox off by itself (apparmor userns limit: ${limit})`);
-    return `apparmor userns limit on this computer: ${limit}`;
+    if (WIN) return 'Windows: default';
+    const lines = running('/opt/Bubble/bubble');
+    must(lines.length, 'no running Bubble was found');
+    must(!lines.some((l) => /--no-sandbox/.test(l)), 'the installed .deb runs without the sandbox');
+    must(lines.some((l) => /--type=(renderer|zygote)/.test(l)), 'no window process was found to judge');
+    must(blockIs() === '1' || blockIs() === 'not there', `Ubuntu's block was off, so this shows nothing (${blockIs()})`);
+    return `Ubuntu's block: ${blockIs()}`;
   });
   await step('No AI connected says so', async () => {
     await ui.open();
@@ -559,8 +579,11 @@ async function main() {
     if (SOURCE) return 'skipped: running the source';
     const data = dataFolder();
     if (!WIN) {
-      fs.rmSync(built);
-      return `removed the AppImage; left behind: ${fs.existsSync(data) ? '~/.config/Bubble (chats and settings)' : 'nothing found'}`;
+      root('apt-get', 'remove', '-y', 'bubble');
+      const left = DEB_PARTS.filter((f) => fs.existsSync(f));
+      const loaded = root('cat', '/sys/kernel/security/apparmor/profiles').split('\n').filter((l) => /^"?bubble\b|\/opt\/Bubble\//i.test(l));
+      must(!left.length && !loaded.length, `still there: ${[...left, ...loaded].join(', ')}`);
+      return `program, menu entry and AppArmor profile are gone; left behind: ${fs.existsSync(data) ? '~/.config/Bubble (chats and settings)' : 'nothing found'}`;
     }
     const folder = path.dirname(exe);
     execFileSync(path.join(folder, 'Uninstall Bubble.exe'), ['/S'], { timeout: 100000 });
@@ -568,7 +591,44 @@ async function main() {
     const menu = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Bubble.lnk');
     const left = [fs.existsSync(folder) && 'program folder', fs.existsSync(menu) && 'Start menu entry', fs.existsSync(data) && '%APPDATA%\\Bubble (chats and settings)'].filter(Boolean);
     return `left behind: ${left.join(', ') || 'nothing found'}`;
+  }, 300000);
+
+  // The AppImage, with the .deb and its profile gone.
+  const appImage = !WIN && process.env.BUBBLE_APPIMAGE ? path.resolve(process.env.BUBBLE_APPIMAGE) : '';
+  if (!appImage) return;
+  const pageShown = async () => {
+    try { return (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).some((t) => t.url.includes('renderer/index.html')); } catch { return false; }
+  };
+  page?.socket.close();
+  page = null;
+  await step('AppImage with Ubuntu’s block on: says why and ends', async () => {
+    fs.chmodSync(appImage, 0o755);
+    block(true);
+    must(blockIs() === '1', `the block could not be switched on (${blockIs()})`);
+    app = launch(appImage, [`--remote-debugging-port=${PORT}`], 'appimage-blocked');
+    await sleep(12000);
+    picture('appimage-refuses');
+    const windows = spawnSync('xdotool', ['search', '--onlyvisible', '--name', '.'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+    const names = windows.map((w) => spawnSync('xdotool', ['getwindowname', w], { encoding: 'utf8' }).stdout.trim()).filter(Boolean);
+    must(!(await pageShown()), 'it loaded its window although the sandbox is off');
+    must(!gone(), 'it ended without showing a message (see appimage-blocked.log)');
+    spawnSync('xdotool', ['key', 'Return']);
+    await until('it to end after OK', () => gone(), 20000);
+    return `windows on the screen: ${names.join(', ') || 'none with a name'} (look at the picture for the words)`;
   });
+  end(app);
+  await step('AppImage with the block lifted: starts with the sandbox on', async () => {
+    block(false);
+    exe = appImage;
+    await startApp();
+    const lines = running('remote-debugging-port');
+    must(!lines.some((l) => /--no-sandbox/.test(l)), 'it runs without the sandbox');
+    await page.run(`window.bubble.quit()`).catch(() => {});
+    await until('the app to end', () => gone(), 30000);
+    fs.rmSync(appImage);
+    return 'started and quit';
+  });
+  block(true);
 }
 
 let finished = false;
