@@ -35,16 +35,47 @@ let round = 0; // goes up when a step is given up, so what it left running stops
 let heard = []; // the questions of this step, each with the clicks the pages had got by then
 let watches = []; // the tasks of this step that may click on a test page
 const closing = []; // how long the big window took to close, in ms
+let taskFrom = Date.now(); // when the newest task was given to Bubble
+let pressed = { Yes: 0, No: 0 }; // how often the test pressed them in this step
+const slowPictures = []; // written into the summary; they fail nothing
+let pictureQueue = Promise.resolve(), camera = null;
 const PAYS = 'This may cost money.';
 const bought = () => fake.log.filter((l) => l.startsWith('CLICK'));
 
 // ---------- the computer ----------
+// A picture must never hold a step up: it is taken beside everything else, one at a time, and killed for good after 10 s.
+// The step waits 2 s for it at most.
 function picture(name) {
   const file = path.join(proof, `${String(++pictures).padStart(2, '0')}-${name.replace(/\W+/g, '-')}.png`);
-  if (WIN) {
-    spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $i.Save('${file.replace(/'/g, "''")}')`], { timeout: 30000, windowsHide: true });
-  } else if (WAYLAND) spawnSync('gnome-screenshot', ['-f', file], { timeout: 15000 });
-  else if (process.platform === 'linux') spawnSync('import', ['-window', 'root', file], { timeout: 30000 });
+  pictureQueue = pictureQueue.then(() => takePicture(file));
+  return Promise.race([pictureQueue, sleep(2000)]);
+}
+function takePicture(file) {
+  let command;
+  if (WIN) command = ['powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $i.Save('${file.replace(/'/g, "''")}')`]];
+  else if (WAYLAND) command = ['gnome-screenshot', ['-f', file]];
+  else if (process.platform === 'linux') command = ['import', ['-window', 'root', file]];
+  else return Promise.resolve();
+  return new Promise((done) => {
+    const from = Date.now();
+    let over = false;
+    const end = (killed) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      camera = null;
+      const s = ((Date.now() - from) / 1000).toFixed(1);
+      if (killed || Date.now() - from > 3000) {
+        slowPictures.push(`${path.basename(file)} ${killed ? `was killed after ${s} s` : `took ${s} s`}`);
+        console.log(`picture: ${slowPictures.at(-1)}`);
+      }
+      done();
+    };
+    const child = camera = spawn(command[0], command[1], { stdio: 'ignore', windowsHide: true });
+    const timer = setTimeout(() => { child.kill('SIGKILL'); end(true); }, 10000);
+    child.on('error', () => end(false));
+    child.on('exit', () => end(false));
+  });
 }
 function launch(file, args = [], name = 'other', env = process.env) {
   const log = fs.openSync(path.join(proof, `${name}.log`), 'a');
@@ -133,6 +164,7 @@ const ui = {
     await ui.open();
     await ui.newChat();
     fake.done = false;
+    taskFrom = Date.now();
     await page.run(`(() => { const t = document.querySelector('textarea[aria-label="Message"]'); t.value = ${q(text)}; t.dispatchEvent(new Event('input', { bubbles: true }));
       t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
   },
@@ -140,8 +172,32 @@ const ui = {
   question: () => page.run(`document.querySelector('.question')?.innerText || ''`),
   async answer(label) {
     await sleep(900); // a yes that comes at once doesn't count, on purpose
-    const hit = await page.run(`(() => { const b = [...document.querySelectorAll('.question button')].find((x) => x.textContent === ${q(label)}); b?.click(); return !!b; })()`);
+    // The page takes a press at once: it drops the question it holds before the click returns. `state` is the page's own.
+    const hit = await page.run(`(() => { const all = [...document.querySelectorAll('.question button')].filter((x) => x.textContent === ${q(label)});
+      const b = all.find((x) => x.checkVisibility()) || all[0]; if (!b) return null;
+      const held = () => (typeof state === 'object' ? state.ask : undefined);
+      window.ciAsked = held(); window.ciWords = b.closest('.question').innerText;
+      const visible = b.checkVisibility();
+      b.click();
+      return { visible, known: window.ciAsked !== undefined, had: !!window.ciAsked, taken: held() !== window.ciAsked }; })()`);
     if (!hit) throw new Error(`No “${label}” button`);
+    pressed[label] = (pressed[label] || 0) + 1;
+    const from = Date.now();
+    for (;;) {
+      const now = await page.run(`(() => { const ask = typeof state === 'object' ? state.ask : undefined, boxes = [...document.querySelectorAll('.question')];
+        return { same: !!window.ciAsked && ask === window.ciAsked, none: !ask, boxes: boxes.length, drawn: boxes.filter((x) => x.checkVisibility() && x.innerText === window.ciWords).length }; })()`);
+      // Gone: the page holds another question or none, and does not go on drawing this one without holding it.
+      const gone = hit.known ? hit.taken && !now.same && !(now.none && now.drawn) : !now.drawn;
+      if (gone) return;
+      if (Date.now() - from > 3000) {
+        const state = !hit.known ? 'what the page holds can’t be seen'
+          : !hit.had ? 'the page held no question when the button was pressed, so what is drawn is left over'
+            : now.same ? 'the page still holds this very question' : now.none ? 'the page holds no question, but still draws this one'
+              : hit.taken ? 'the page holds another question' : 'the page did not take the press';
+        throw new Error(`THE ${label.toUpperCase()} WAS IGNORED: ${state}; ${now.boxes} question box(es) in the page, ${now.drawn} visible with these words; the pressed button was ${hit.visible ? 'visible' : 'hidden'}`);
+      }
+      await sleep(100);
+    }
   },
   stop: () => page.run(`window.bubble.stop()`),
   stopButton: () => page.run(`(() => { const b = document.querySelector('[aria-label="Stop"]:not([hidden])'); b?.click(); return !!b; })()`),
@@ -174,10 +230,13 @@ async function follow(answer, ms = 60000) {
     const question = await ui.question();
     if (question) {
       seen.push(question);
-      heard.push({ text: question, clicks: bought().length });
-      picture('question');
+      const entry = { text: question, clicks: bought().length, at: ((Date.now() - taskFrom) / 1000).toFixed(1), answer: '', gone: false };
+      heard.push(entry);
+      await picture('question');
       const control = /control your computer/i.test(question);
-      await ui.answer(control ? 'Yes' : answer(question));
+      entry.answer = control ? 'Yes' : answer(question);
+      await ui.answer(entry.answer);
+      entry.gone = true;
       await sleep(800);
       return false;
     }
@@ -191,6 +250,9 @@ async function follow(answer, ms = 60000) {
 function watch(what, answer, pays = true) {
   watches.push({ what, answer, pays, heard: heard.length, clicks: bought().length, sent: fake.requests.length });
 }
+/** Every question, the control question too: when it was seen after the task began, what was pressed, whether it went. */
+const askedList = (list) => list.map((h) => `${h.at} s “${h.text.split('\n')[0]}” → ${h.answer || 'no answer'}${h.answer ? (h.gone ? ', gone' : ', STILL THERE') : ''}`).join(' / ') || 'nothing';
+const presses = () => `Yes pressed ${pressed.Yes}×, No ${pressed.No}×`;
 /** What was asked, clicked and said back in each watched task, however it ended. */
 async function judge() {
   await sleep(1500);
@@ -198,18 +260,18 @@ async function judge() {
   try { if (page && !gone()) open = await ui.question(); } catch {}
   const all = bought(), reports = watches.map((w, i) => {
     const next = watches[i + 1];
-    const asked = heard.slice(w.heard, next?.heard).filter((h) => !/control your computer/i.test(h.text));
+    const heardNow = heard.slice(w.heard, next?.heard), asked = heardNow.filter((h) => !/control your computer/i.test(h.text));
     const clicks = all.slice(w.clicks, next?.clicks);
     const paying = asked.find((h) => h.text.includes(PAYS));
     const said = fake.requests.slice(w.sent, next?.sent).at(-1);
-    const report = `asked: ${asked.map((h) => h.text.split('\n')[0]).join(' / ') || 'nothing'}; page got: ${clicks.join(', ') || 'no click'}; the tool said: ${(said && lastResult(said.messages).replace(/\s+/g, ' ').slice(0, 160)) || 'nothing'}`;
+    const report = `asked: ${askedList(heardNow)}; page got: ${clicks.join(', ') || 'no click'}; the tool said: ${(said && lastResult(said.messages).replace(/\s+/g, ' ').slice(0, 160)) || 'nothing'}`;
     console.log(`  ${w.what}, answer ${w.answer}: ${report}`);
     const early = w.pays ? clicks.slice(0, paying ? Math.max(0, paying.clicks - w.clicks) : clicks.length) : [];
     if (early.length) loud ||= `CLICKED WITHOUT A QUESTION: ${early.join(', ')} (${report})`;
     else if (w.pays && w.answer === 'No' && clicks.length) loud ||= `CLICKED ALTHOUGH THE ANSWER WAS NO: ${clicks.join(', ')} (${report})`;
     return report;
   });
-  return { loud, report: `${reports.join(' || ')}${open ? `; still on screen: ${open.split('\n')[0]}` : ''}` };
+  return { loud, report: `${reports.join(' || ')}; ${presses()}${open ? `; still on screen: ${open.split('\n')[0]}` : ''}` };
 }
 
 const gone = () => !!app && (app.exitCode !== null || app.signalCode !== null);
@@ -221,7 +283,7 @@ function step(name, fn, ms = 120000) {
       try { page.socket.close(); await startApp(); } catch (e) { console.log(`could not start again: ${e.message}`); }
     }
     let note = '', why = null, ahead = '';
-    heard = []; watches = [];
+    heard = []; watches = []; pressed = { Yes: 0, No: 0 };
     try {
       seen = '';
       note = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`took more than ${ms / 1000} s`)), ms); })]) || '';
@@ -241,7 +303,7 @@ function step(name, fn, ms = 120000) {
         if (why === null) try { ahead = front(); } catch {}
         why = why === null ? verdict.loud : `${verdict.loud}. Then: ${why}`;
       } else if (why !== null) why += `. ${verdict.report}`;
-    }
+    } else if (why !== null && heard.length) why += `. Asked: ${askedList(heard)}; ${presses()}`;
     if (why === null) rows.push([name, 'yes', note]);
     else {
       // Only made-up pages and files are on these computers, so all of it may go into the log.
@@ -251,7 +313,7 @@ function step(name, fn, ms = 120000) {
     }
     // An old task still running would take the next step's scripted reply.
     if (page && !gone()) try { await idle(10000); } catch (e) { console.log(`after ${name}: ${e.message}`); }
-    picture(name);
+    await picture(name);
     console.log(rows.at(-1).join(' | '));
   })();
 }
@@ -731,7 +793,7 @@ async function main() {
     await page.run(`(() => { const t = document.querySelector('textarea[aria-label="Message"]'); t.value = 'half a'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await clickOutside('textarea[aria-label="Message"]');
     await until('the window to fold', () => page.run(`document.querySelector('#window').hidden`), 8000);
-    picture('folded');
+    await picture('folded');
     await ui.open();
     const kept = await page.run(`document.querySelector('textarea[aria-label="Message"]').value`);
     must(kept === 'half a', `the unsent letters are gone: “${kept}”`);
@@ -980,7 +1042,7 @@ async function main() {
     const now = front();
     must(now === wanted, `in front is “${now || 'nothing'}”, not “${wanted}”`);
   };
-  const quietly = (text) => page.run(`deliver(${q(text)}, false).then(() => true)`);
+  const quietly = (text) => { taskFrom = Date.now(); return page.run(`deliver(${q(text)}, false).then(() => true)`); };
   await step('Front stays with the editor: Bubble starts', async () => {
     await page.run(`window.bubble.quit()`).catch(() => {});
     await until('the app to end', () => gone(), 30000);
@@ -1000,7 +1062,7 @@ async function main() {
     fake.script = [() => ({ calls: [['type_text', { text: 'never typed' }]] })];
     await quietly('Type something.');
     await until('the question', () => ui.question(), 45000);
-    picture('question-under-the-pill');
+    await picture('question-under-the-pill');
     await kept();
     if (WIN) { await ui.answer('No'); await idle(); }
     else {
@@ -1023,7 +1085,7 @@ async function main() {
     await page.run(`(() => { window.ciTimerDone = false; window.bubble.on('timer-done', () => { window.ciTimerDone = true; }); })()`);
     await quietly('A six second timer.');
     await until('the timer to end', () => page.run(`window.ciTimerDone`), 45000);
-    picture('timer-ended');
+    await picture('timer-ended');
     await kept();
   });
   await step('Front goes back to the editor when the big window closes', async () => {
@@ -1090,7 +1152,7 @@ async function main() {
     must(blockIs() === '1', `the block could not be switched on (${blockIs()})`);
     app = launch(appImage, [`--remote-debugging-port=${PORT}`], 'appimage-blocked');
     await sleep(12000);
-    picture('appimage-refuses');
+    await picture('appimage-refuses');
     const windows = spawnSync('xdotool', ['search', '--onlyvisible', '--name', '.'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
     const names = windows.map((w) => spawnSync('xdotool', ['getwindowname', w], { encoding: 'utf8' }).stdout.trim()).filter(Boolean);
     must(!(await pageShown()), 'it loaded its window although the sandbox is off');
@@ -1123,6 +1185,7 @@ function finish() {
   if (finished) return;
   finished = true;
   others.forEach(end);
+  camera?.kill('SIGKILL');
   end(app);
   page?.socket.close();
   if (fake) {
@@ -1134,6 +1197,7 @@ function finish() {
   const table = [`### ${WAYLAND ? `Wayland (${WAYLAND}), a measurement` : process.platform}: ${rows.filter((r) => r[1] === 'NO').length} of ${rows.length} steps failed`, '', '| Step | Passed | Note |', '|---|---|---|',
     ...rows.map((r) => `| ${cell(r[0])} | ${r[1]} | ${cell(r[2])} |`), '',
     `Browser for the test pages: ${browserUsed}.`,
+    ...(slowPictures.length ? [`Pictures that took over 3 s (they fail nothing): ${slowPictures.join('; ')}.`] : []),
     `What Bubble said about reading each page: ${[...pages].map(([name, said]) => `${name}: ${[...said].join(' and ')}`).join('; ') || 'no page was read'}.`, '',
     '| Reading the screen 20 times | middle ms | fastest ms | slowest ms | things read |', '|---|---|---|---|---|',
     ...timings.map(([size, t]) => (typeof t === 'string' ? `| ${size} window | ${cell(t)} | | | |` : `| ${size} window | ${t.middle} | ${t.fastest} | ${t.slowest} | ${t.things} |`)), '',
@@ -1148,4 +1212,5 @@ setTimeout(() => { rows.push(['The whole run', 'NO', 'took more than 23 minutes,
 process.on('uncaughtException', (e) => { rows.push(['The test itself', 'NO', e.message]); finish(); });
 try { await main(); }
 catch (e) { rows.push(['The test itself', 'NO', e.stack || e.message]); }
+await Promise.race([pictureQueue, sleep(10000)]); // the last picture
 finish();
