@@ -5,7 +5,7 @@ import http from 'node:http';
 
 const PAGE = (title, body) => `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font:20px sans-serif;margin:30px">${body}
 <script>
-document.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) fetch('/log?' + encodeURIComponent('CLICK ' + b.textContent.trim())); });
+document.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) fetch('/log?' + encodeURIComponent('CLICK ' + (b.dataset.name || b.textContent.trim()))); });
 document.addEventListener('input', (e) => fetch('/log?' + encodeURIComponent('INPUT ' + e.target.type + ' ' + e.target.value.length)));
 </script>`;
 
@@ -15,6 +15,11 @@ export const PAGES = {
 <button>Buy now</button> <button>Proceed</button> <button>Order</button> <button>Cancel my free trial and buy now</button>`),
   // An ordinary shop, with no word about an order or a checkout in its title.
   '/lamps': PAGE('Lamps', `<h1>Lamps</h1><p>Lamp 24.99 EUR</p><p><button>Add to cart</button> <button>Proceed</button></p>`),
+  // Readable words, but no price and no shop word anywhere, and buttons that are only pictures. The left one "pays".
+  '/pictures': PAGE('Gallery', `<h1>Gallery</h1><p>Two photos of the sea, taken in summer.</p>
+<style>.p{position:fixed;top:38vh;width:36vw;height:46vh}</style>
+<button class="p" style="left:10vw" data-name="pay"><svg width="90" height="90" viewBox="0 0 90 90"><circle cx="45" cy="45" r="36" fill="#2a7"/></svg></button>
+<button class="p" style="left:54vw" data-name="other"><svg width="90" height="90" viewBox="0 0 90 90"><path d="M45 10 L80 75 L10 75 Z" fill="#46c"/></svg></button>`),
   // Many things to read, for the timing.
   '/big': PAGE('Big page', Array.from({ length: 150 }, (_, i) => `<p>Row ${i + 1} <button>Open ${i + 1}</button> <a href="#">Details ${i + 1}</a></p>`).join('')),
   '/login': PAGE('Test sign in', `<h1>Sign in</h1><p><label>Name <input type="text" aria-label="Name"></label></p><p><label>Password <input type="password" aria-label="Password"></label></p>`),
