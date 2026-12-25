@@ -696,7 +696,9 @@ function permissionsPage() {
   const text = state.settings.platform === 'linux' ? [
     ...(state.settings.cannot ? [state.settings.cannot] : []),
     ...(lacks.length ? ['Some packages are missing. Install these, then open Bubble again. Their names can differ a little on your system.', ...lacks] : state.settings.cannot ? [] : ['Everything Bubble needs is installed.']),
-    'If Bubble can’t read the pages in Chrome, close all its windows and start it with: google-chrome --force-renderer-accessibility',
+    'If Bubble can’t read the pages in your browser: close all windows of the browser, open the Terminal app, and start the browser from there with the line for it.',
+    'Chrome: google-chrome --force-renderer-accessibility',
+    'Firefox: GNOME_ACCESSIBILITY=1 firefox',
   ] : state.settings.platform === 'win32' ? [
     'You don’t need to turn anything on. Windows lets Bubble read the screen, click and type.',
     'Windows does not let it control apps that run as administrator.',

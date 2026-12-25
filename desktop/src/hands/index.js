@@ -69,8 +69,7 @@ const blind = (snap) => snap.page === 0 && risk.isBrowser(appOf(snap));
 const NO_PAGE = (snap) => `(${snap.ocr
   ? 'This browser doesn’t let Bubble read the page itself. The words above were read from its picture, so some may be wrong or missing.'
   : `Bubble can’t read the page in this browser. What is listed above is not the page, so say that you can’t see it and don’t guess what it shows.${snap.noPicture ? ` ${snap.noPicture}` : ''}`
-} Unless the page is empty or still loading, tell the user what helps: close all windows of the browser and start it again ${
-  /firefox|librewolf|waterfox|zen/i.test(`${snap.app} ${snap.exe}`) ? 'with GNOME_ACCESSIBILITY=1 set, for example: GNOME_ACCESSIBILITY=1 firefox' : 'with --force-renderer-accessibility, for example: google-chrome --force-renderer-accessibility'}. Never do that yourself.)`;
+} Unless the page is empty or still loading, tell the user simply: “${snap.ocr ? 'I can only read this page from a picture, so I may miss things.' : 'I can’t see this page, because the browser doesn’t show it to me.'} Open my Settings, then Permissions: it says there how to start the browser so that I can read it.” Name no commands.)`;
 
 function text(snap, limit = 16000) {
   const app = appOf(snap);

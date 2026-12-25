@@ -56,12 +56,11 @@ async function browserPage() {
   assert.equal(snap.elements.filter((e) => e.label === 'Back').length, 1); // not once more from the picture
   assert.equal(snap.elements.find((e) => e.label === 'now').hint, 'Buy now');
   let words = await said(browser({}, shop));
-  assert.match(words, /doesn’t let Bubble read the page itself/); assert.match(words, /--force-renderer-accessibility/);
+  assert.match(words, /doesn’t let Bubble read the page itself/); assert.match(words, /Open my Settings, then Permissions/); assert.doesNotMatch(words, /--|=1/);
   // No picture either: it says so, and why.
   words = await said(browser({}, [], async () => { throw new Error('Something lies over that window.'); }));
   assert.match(words, /can’t read the page in this browser/); assert.match(words, /don’t guess/); assert.match(words, /Something lies over/);
-  words = await said(browser({ exe: 'firefox', app: 'Firefox' }, []));
-  assert.match(words, /GNOME_ACCESSIBILITY=1/);
+  assert.match(words, /I can’t see this page/); assert.doesNotMatch(words, /--|=1/);
   // A page that is there, another app, or a small window of the browser: nothing changes and no picture is read.
   for (const more of [{ page: 3 }, { page: undefined }, { app: 'Files', exe: 'nautilus' }]) {
     snap = await browser(more, shop).snapshot();
