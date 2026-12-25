@@ -24,11 +24,67 @@ const linux = (els) => ({ pressed: [], async snapshot() { return { app: 'X', pid
   s = await withWords(b, () => { throw new Error('reader must not be used'); }).snapshot(); assert.equal(s.ocr, undefined);
   w = withWords(linux([]), () => ({ words: async () => { throw new Error('broken'); } }));
   s = await w.snapshot(); assert.equal(s.elements.length, 0);
+  await browserPage();
   if (process.platform !== 'win32') { await windowsHelper(); await linuxHelper(); }
   console.log('words: all passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
 
+
+// ---------- a browser on Linux that doesn't show its page ----------
+async function browserPage() {
+  const { createHands, scene } = require('../src/hands/index.js');
+  const risk = require('../src/hands/risk.js');
+  const bar = ['Back', 'Forward', 'Reload', 'Bookmark this tab', 'New tab', 'Chrome'].map((label, i) => ({ n: i + 1, role: 'push button', label, value: '', x: 100 + i * 30, y: 50, w: 28, h: 28, enabled: true }));
+  const word = (text, line, x, y, w = 60, confidence = 90) => ({ text, line, x, y, w, h: 20, confidence });
+  // A picture twice as large as the window. Three buttons stand on one line, as the reader sees it.
+  const row = 'Add to cart Buy now Proceed';
+  const shop = [word('Back', 'Back', 4, 10, 40), word('Lamp', 'Lamp 24.99 EUR', 20, 200), word('24.99', 'Lamp 24.99 EUR', 86, 200), word('EUR', 'Lamp 24.99 EUR', 152, 200),
+    word('Add', row, 20, 300, 40), word('to', row, 66, 300, 20), word('cart', row, 92, 300, 40), word('Buy', row, 200, 300, 40), word('now', row, 246, 300, 40), word('Proceed', row, 400, 300, 80)];
+  const browser = (more, reader, capture) => {
+    const b = linux([]);
+    b.snapshot = async () => ({ app: 'Google Chrome', exe: 'chrome', pid: 5, window: 'Lamps - Google Chrome', frame: { x: 100, y: 50, w: 400, h: 300 }, elements: bar.map((e) => ({ ...e })), page: 0, ...more });
+    if (capture) b.capture = capture;
+    return withWords(b, () => ({ words: async () => reader }));
+  };
+  const read = (backend) => createHands(() => ({ ...linux([]), ...backend })).run({ name: 'read_screen', arguments: {} });
+  const said = async (backend) => { const r = await read(backend); return r.text || r; };
+
+  // Six named buttons of the browser are not the page.
+  let snap = await browser({}, shop).snapshot();
+  assert.equal(snap.ocr, true);
+  assert.equal(snap.elements.filter((e) => e.label === 'Back').length, 1); // not once more from the picture
+  assert.equal(snap.elements.find((e) => e.label === 'now').hint, 'Buy now');
+  let words = await said(browser({}, shop));
+  assert.match(words, /doesn’t let Bubble read the page itself/); assert.match(words, /--force-renderer-accessibility/);
+  // No picture either: it says so, and why.
+  words = await said(browser({}, [], async () => { throw new Error('Something lies over that window.'); }));
+  assert.match(words, /can’t read the page in this browser/); assert.match(words, /don’t guess/); assert.match(words, /Something lies over/);
+  words = await said(browser({ exe: 'firefox', app: 'Firefox' }, []));
+  assert.match(words, /GNOME_ACCESSIBILITY=1/);
+  // A page that is there, another app, or a small window of the browser: nothing changes and no picture is read.
+  for (const more of [{ page: 3 }, { page: undefined }, { app: 'Files', exe: 'nautilus' }]) {
+    snap = await browser(more, shop).snapshot();
+    assert.equal(snap.ocr, undefined);
+    assert.doesNotMatch(await said(browser(more, shop)), /read the page/);
+  }
+
+  // Paying, from words of a picture only.
+  const click = (s, label, args = {}) => risk.judge({ name: 'click', arguments: args }, scene(s, label ? s.elements.find((e) => e.label === label && e.role === 'ocr') : null));
+  snap = await browser({}, shop).snapshot();
+  for (const label of ['Proceed', 'Buy', 'now']) { const rule = click(snap, label); assert.ok(risk.pays(rule), `${label}: ${JSON.stringify(rule)}`); assert.match(rule.why, /This may cost money/); }
+  for (const label of ['Add', 'to', 'cart']) assert.ok(!risk.pays(click(snap, label)), label);
+  // The price was not readable: still asked.
+  assert.ok(risk.pays(click(await browser({}, shop.map((w) => ({ ...w, confidence: /\d/.test(w.text) ? 20 : 90 }))).snapshot(), 'Proceed')));
+  // The whole row read as one line without gaps, as on Windows.
+  for (const label of ['Proceed', 'now']) assert.ok(risk.pays(risk.judge({ name: 'click', arguments: {} }, { app: { name: 'Edge', exe: 'msedge' }, shop: true, ocr: true, element: risk.element({ role: 'ocr', label, hint: `Details ${row} Shipping and returns` }, { name: 'Edge', exe: 'msedge' }) })), label);
+  // A spot that can't be seen, and Enter or space on whatever is active there.
+  const enter = (s, keys) => risk.judge({ name: 'press_keys', arguments: { keys } }, scene(s, null));
+  assert.ok(risk.pays(click(snap, null)));
+  for (const keys of ['enter', 'space']) assert.ok(risk.pays(enter(snap, keys)), keys);
+  snap = await browser({}, [], async () => { throw new Error('no'); }).snapshot();
+  assert.ok(risk.pays(click(snap, null))); assert.ok(risk.pays(enter(snap, 'enter')));
+}
 
 // ---------- the helpers' line protocol, with small fake helpers ----------
 const fs = require('fs'), os = require('os'), path = require('path');

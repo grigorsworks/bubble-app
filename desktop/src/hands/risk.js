@@ -609,14 +609,32 @@ const browserSecurity = (s) => isBrowser(s.app) && /^settings [-–—] (privacy
 /** GNOME and others draw their permission questions inside the shell itself. */
 const shellPrompt = (s) => isLauncher(s.app) && /authenticat|password|permission|allow .{1,60} to|wants to|access to/i.test(`${s.dialogText} ${s.pageText || ''}`);
 
+/** What OCR read is one word in a line, and a line can hold several buttons. So “now” in “Details Buy now” is looked at
+    with its neighbours too: when any reading of it pays, it pays. */
 function click(s, kind = '') {
+  const rule = clickOne(s, kind), e = s.element;
+  if (!e || e.kind !== 'ocr' || rule.risk === 'never' || pays(rule)) return rule;
+  const line = visible(e.hint).split(/\s+/).filter(Boolean), word = visible(e.label).trim();
+  const seen = new Set([word]);
+  line.forEach((w, i) => {
+    if (w !== word) return;
+    for (let from = Math.max(0, i - 4); from <= i; from++) for (let to = i + 1; to <= Math.min(line.length, from + 5); to++) seen.add(line.slice(from, to).join(' '));
+  });
+  for (const said of [...seen].slice(0, 60)) {
+    const other = clickOne({ ...s, element: { ...e, hint: said } }, kind);
+    if (pays(other)) return other;
+  }
+  return rule;
+}
+
+function clickOne(s, kind = '') {
   if (!s.app) return ask('Click something Bubble can’t see clearly?');
   const app = s.app;
   if (isPasswordManager(app)) return never(LOCKED);
   if (passwordPage(s)) return never(LOCKED);
   const place = clean(app.name, 40);
   const prompt = isSystemPrompt(app, s.window) || shellPrompt(s);
-  if (!s.element) return prompt ? never(PROMPT) : isInstaller(app) ? never(INSTALLER) : inTerminal(s) ? never(terminalWhy(app)) : (atTill(s) ? bill : ask)(`Click something in ${place} that Bubble can’t see clearly?`);
+  if (!s.element) return prompt ? never(PROMPT) : isInstaller(app) ? never(INSTALLER) : inTerminal(s) ? never(terminalWhy(app)) : (atTill(s) || s.unseen ? bill : ask)(`Click something in ${place} that Bubble can’t see clearly?`);
   const e = { ...s.element, label: visible(s.element.label) };
   if (e.kind === 'titled') { e.label = ''; e.hint = ''; }
   const name = e.label ? `“${clean(e.label, 60)}”` : 'a button without a name';
@@ -813,7 +831,8 @@ function pressOne(k, s) {
     if (pays(there)) return there;
     // It opens what is selected, like a double click.
     if (f && f.kind !== 'field' && isFileManager(app) && there.risk !== 'ask' && opensCode(f.label)) return ask(`Open “${clean(f.label, 60)}”? It may start a program.`, 'opening');
-    const till = shopWords.found(s.window) || atTill(s, f?.inDialog, f ? f.inWeb : true);
+    // On a page Bubble can't see, the button that pays may be the active one.
+    const till = shopWords.found(s.window) || atTill(s, f?.inDialog, f ? f.inWeb : true) || (!f && s.unseen);
     const submits = (till ? bill : (q) => ask(q, 'sending'))(`Press ${shown(k)} in ${place}? It may send or submit.`);
     // Outside a field it presses what is active, as games want it. An unseen focus may be a message.
     if (!f || f.kind === 'field' || ctrl || alt || till) return submits;
@@ -821,7 +840,7 @@ function pressOne(k, s) {
     return (s.dialog || f.inDialog) && riskyDialog(s) ? submits : odd;
   }
   if (k.key === 'space' && !ctrl && !alt) {
-    if (!s.focus) return atTill(s) ? question : odd;
+    if (!s.focus) return atTill(s) ? question : s.unseen ? bill(`Press ${shown(k)} in ${place}?`) : odd;
     return s.focus.kind === 'field' ? SAFE : onFocus();
   }
   if (k.key === 'delete' || k.key === 'backspace') {

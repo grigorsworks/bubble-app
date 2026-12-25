@@ -222,6 +222,8 @@ PANES = roles("SCROLL_PANE", "VIEWPORT", "DOCUMENT_WEB", "DOCUMENT_FRAME")
 VIEWPORTS = roles("VIEWPORT")
 BARS = roles("SCROLL_BAR")
 PASSWORD = roles("PASSWORD_TEXT")
+WEB = roles("DOCUMENT_WEB")
+MAIN_WINDOWS = roles("FRAME", "WINDOW")
 
 
 class Known:
@@ -328,14 +330,16 @@ def snapshot(request):
     if found is None:
         window = None
         return {"app": "", "pid": (hint or {}).get("pid") or 0, "window": (hint or {}).get("title") or "",
-                "frame": None, "elements": []}
+                "frame": None, "elements": [], "page": 0}
     app, pid, window = found
+    main = safe(window.get_role) in MAIN_WINDOWS
+    page = 0  # how many things of a web page are listed; a browser may show only its own buttons
     frame = extents(window)
     out, hidden, panes = [], [], []
     visited = 0
     cut = False
-    # (thing, the pane it is in, already out of view)
-    near = [(c, None, False) for c in children(window)][::-1]
+    # (thing, the pane it is in, already out of view, part of a web page)
+    near = [(c, None, False, False) for c in children(window)][::-1]
     far = []
     while near or far:
         late = not near
@@ -344,7 +348,7 @@ def snapshot(request):
             break
         if late and len(hidden) >= MAX_HIDDEN:
             break
-        acc, pane, off = (far if late else near).pop()
+        acc, pane, off, web = (far if late else near).pop()
         visited += 1
         role = safe(acc.get_role)
         if role is None:
@@ -365,6 +369,8 @@ def snapshot(request):
         item = describe(acc, role, state_set, box, off)
         if item is not None:
             (hidden if off else out).append((item, Known(acc, role, item, box, pane)))
+            if web:
+                page += 1
             if off and box and pane is not None:
                 pane.hidden.append(box)
             if item["secret"]:
@@ -375,13 +381,17 @@ def snapshot(request):
             if pane is not None and role in VIEWPORTS:
                 inner.bars = pane.bars  # a viewport is moved by the bars around it
             panes.append(inner)
-        (far if off else near).extend([(c, inner, off) for c in children(acc, box)][::-1])
+        (far if off else near).extend([(c, inner, off, web or role in WEB) for c in children(acc, box)][::-1])
     listed = out + hidden[:MAX_HIDDEN]
     for number, (item, known) in enumerate(listed, 1):
         item["n"] = number
         elements.append(known)
     result = {"app": app, "pid": pid, "window": clean(safe(window.get_name, "")), "windowId": window_id(window),
               "frame": frame, "truncated": cut, "elements": [item for item, _ in listed]}
+    if main:  # a small window of the browser, such as "Save as", has no page
+        result["page"] = page
+    if not hint and not has(states(window), "ACTIVE"):
+        result["unsure"] = True  # nobody says which window is in front
     more = more_of(panes, frame)
     if more:
         result["more"] = more

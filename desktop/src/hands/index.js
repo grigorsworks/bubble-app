@@ -64,6 +64,14 @@ function moreLine(more) {
   return `There is more ${list(ways.map((w) => w[1]), 'and')}. Scroll ${list(ways.map((w) => w[0]), 'or')} to see it.`;
 }
 
+/** A browser that shows Bubble its own buttons at most, but nothing of the page. Only Linux says so, with `page`. */
+const blind = (snap) => snap.page === 0 && risk.isBrowser(appOf(snap));
+const NO_PAGE = (snap) => `(${snap.ocr
+  ? 'This browser doesn’t let Bubble read the page itself. The words above were read from its picture, so some may be wrong or missing.'
+  : `Bubble can’t read the page in this browser. What is listed above is not the page, so say that you can’t see it and don’t guess what it shows.${snap.noPicture ? ` ${snap.noPicture}` : ''}`
+} Unless the page is empty or still loading, tell the user what helps: close all windows of the browser and start it again ${
+  /firefox|librewolf|waterfox|zen/i.test(`${snap.app} ${snap.exe}`) ? 'with GNOME_ACCESSIBILITY=1 set, for example: GNOME_ACCESSIBILITY=1 firefox' : 'with --force-renderer-accessibility, for example: google-chrome --force-renderer-accessibility'}. Never do that yourself.)`;
+
 function text(snap, limit = 16000) {
   const app = appOf(snap);
   const title = clean(snap.window);
@@ -73,8 +81,10 @@ function text(snap, limit = 16000) {
   let size = head.join('\n').length, shownCount = 0;
   while (shownCount < body.length && size + body[shownCount].length <= limit) size += body[shownCount++].length + 1;
   const out = [...head, ...body.slice(0, shownCount)];
-  if (snap.ocr) out.push('(This window shows little to read, so words were read from its picture.)');
+  if (blind(snap)) out.push(NO_PAGE(snap));
+  else if (snap.ocr) out.push('(This window shows little to read, so words were read from its picture.)');
   if (shownCount < body.length || snap.truncated) out.push('(More is on the screen than is shown here.)');
+  if (snap.unsure) out.push('(This computer doesn’t say which window is in front, so this may be another one than the user means. Ask before you act in it.)');
   const more = moreLine(snap.more);
   if (more) out.push(more);
   return out.join('\n');
@@ -96,6 +106,10 @@ function scene(snap, raw) {
   // Everything in view, to tell a shop and a payment page. A letter or a file about an order is neither.
   const page = risk.isMail(app) || risk.isEditorApp(app) || risk.isFileManager(app) ? ''
     : [...new Set(snap.elements.filter((e) => !e.offscreen).map((e) => (e.role === 'ocr' && e.hint) || e.label).filter(Boolean))].join(' | ').slice(0, 20000);
+  const unseen = blind(snap);
+  // On a page Bubble can't see, a large box without words says nothing about what lies at that spot.
+  if (unseen && raw && raw.role !== 'ocr' && ['surface', 'titled'].includes(risk.element(raw, app).kind)) raw = null;
+  const shop = risk.isShop(page);
   return {
     app,
     window: clean(title, 200),
@@ -109,7 +123,9 @@ function scene(snap, raw) {
     secretOnScreen: snap.elements.some((e) => risk.element(e, app).secret),
     ocr: !!snap.ocr,
     till: risk.isTill(page),
-    shop: risk.isShop(page),
+    // A price that couldn't be read is no reason to ask less.
+    shop: shop || unseen,
+    unseen: unseen && (shop || !snap.ocr),
     unsaved: /^\s*[*●•]|[*●•]\s*[-–—]|\bunsaved\b|\bmodified\b/i.test(title),
   };
 }
@@ -565,7 +581,20 @@ function fakeBackend(log = (s) => console.log(`[fake hands] ${s}`)) {
   };
 }
 
-// Second way of reading a window: when the tree names fewer than 5 things, read the words from its picture.
+/** Words that stand close together on a line belong together, such as the two of “Buy now”. Buttons beside each other don't. */
+function together(found) {
+  let group = [];
+  const out = [], end = () => { const said = group.some((w) => w.line) ? group.map((w) => w.text).join(' ') : ''; out.push(...group.map((w) => ({ ...w, said }))); group = []; };
+  for (const w of found) {
+    const last = group.at(-1);
+    if (last && (last.line !== w.line || w.x - last.x - last.w > 1.2 * Math.max(w.h, last.h) || w.x < last.x)) end();
+    group.push(w);
+  }
+  end();
+  return out;
+}
+
+// Second way of reading a window: when the tree names fewer than 5 things, or a browser hides its page, read the words from its picture.
 // The words become elements of their own (role "ocr"), which are clicked by place since they have no action.
 function withWords(linux, read = () => require('./ocr.js')) {
   let words = new Set();
@@ -574,7 +603,8 @@ function withWords(linux, read = () => require('./ocr.js')) {
       const snap = await linux.snapshot();
       words = new Set();
       const named = (snap.elements || []).filter((e) => e.label && String(e.label).trim()).length;
-      if (named >= 5 || !snap.frame || !snap.frame.w) return snap;
+      const lost = blind(snap);
+      if ((named >= 5 && !lost) || !snap.frame || !snap.frame.w) return snap;
       const app = { name: snap.app || '', exe: snap.exe || '' };
       if (risk.isPasswordManager(app) || risk.isSystemPrompt(app, snap.window)) return snap; // never looked at
       // Nothing that shows in a password field is read, not even from the picture.
@@ -586,14 +616,17 @@ function withWords(linux, read = () => require('./ocr.js')) {
         const found = await read().words(png);
         const scale = png.readUInt32BE(16) / snap.frame.w || 1; // PNG width over window width (HiDPI)
         let n = (snap.elements || []).reduce((m, e) => Math.max(m, e.n), 0);
-        const extra = found.filter((w) => w.text && w.confidence >= 60).slice(0, 300).map((w) => ({
-          n: ++n, role: 'ocr', label: w.text, hint: secrets.length ? '' : String(w.line || '').slice(0, 300), value: '', enabled: true, focused: false, secret: false,
-          x: Math.round(snap.frame.x + w.x / scale), y: Math.round(snap.frame.y + w.y / scale), w: Math.round(w.w / scale), h: Math.round(w.h / scale),
-        })).filter((e) => !covered(e));
+        const placed = found.filter((w) => w.text).map((w) => ({ ...w,
+          x: Math.round(snap.frame.x + w.x / scale), y: Math.round(snap.frame.y + w.y / scale), w: Math.round(w.w / scale), h: Math.round(w.h / scale) })).filter((w) => !covered(w));
+        // The browser's own buttons are there already, with their names.
+        const known = lost ? snap.elements.filter((e) => e.label && e.w > 0 && e.h > 0 && e.h < 60 && !e.offscreen) : [];
+        const extra = together(placed).filter((w) => w.confidence >= 60 && !known.some((e) => inside(e, center(w)))).slice(0, 300).map((w) => ({
+          n: ++n, role: 'ocr', label: w.text, hint: w.said.slice(0, 300), value: '', enabled: true, focused: false, secret: false, x: w.x, y: w.y, w: w.w, h: w.h,
+        }));
         if (!extra.length) return snap;
         extra.forEach((e) => words.add(e.n));
         return { ...snap, ocr: true, elements: [...(snap.elements || []), ...extra] };
-      } catch { return snap; }
+      } catch (e) { return lost ? { ...snap, noPicture: clean(e && e.message, 200) } : snap; }
     },
     async press(n) { return words.has(Number(n)) ? false : linux.press(n); },
   };
