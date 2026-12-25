@@ -999,28 +999,33 @@ const around = (el) => { const list = []; for (let n = el; n; n = n.parentElemen
 /** Clear on purpose or by a fault; not one that is only just fading in. */
 const clear = (el) => Number(getComputedStyle(el).opacity) === 0 && !moves(el);
 const shows = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' && !around(el).some(clear);
-/** Drawn, but a click in its middle would go through the whole window or bubble. Outside the real window nobody can tell. */
+/** Drawn, but a click in its middle would not reach it. Outside the real window, or scrolled out of sight, nobody can tell. */
 function dead(el) {
+  const holders = [el.closest('.question'), el.closest('#scroll, .body, #ask-box')].filter(Boolean).map((n) => n.getBoundingClientRect());
   const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
   if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
-  return !(el.closest('#closed') || $('inside')).contains(document.elementFromPoint(x, y));
+  if (holders.some((h) => x < h.x || y < h.y || x > h.x + h.width || y > h.y + h.height)) return false;
+  return !el.contains(document.elementFromPoint(x, y));
 }
-/** Can be seen and pressed. While the window opens or closes nothing can be pressed yet, so then only seeing counts. */
-const inSight = (el) => shows(el) && (turning > 0 || !dead(el));
-/** The message box, or something else in the window, has the keyboard or can take it. */
-function takesKeys() {
-  if (state.page !== 'chat' || !input || state.deleting) return true;
-  if ($('inside').contains(document.activeElement)) return true;
-  input.focus();
-  return document.activeElement === input;
-}
+/** The No of a question, the first of its buttons. A menu or the box about deleting a chat may lie over it, on purpose. */
+const deadNo = (box) => !state.deleting && !state.menu && dead(box.querySelector('button'));
+/** A question that can be seen and answered. While the window opens or closes nothing takes clicks yet, so then only seeing counts. */
+const inSight = (box) => shows(box) && (turning > 0 || !deadNo(box));
 
-/** What has to be seen now that the window is open or closed. */
-const shownParts = () => (state.open ? [win, $('inside')] : [$('logo'), $('pill'), ...($('ask-box').firstChild ? [$('ask-box')] : [])]);
+/** What has to be seen now that the window is open or closed. Also deeper parts, as each could keep an old value. */
+const shownParts = () => (state.open ? [win, $('inside'), side, main, ...(state.page === 'chat' && input ? [input] : [])]
+  : [$('logo'), $('pill'), ...($('ask-box').firstChild ? [$('ask-box')] : [])]);
+/** What has to take a click in its middle. Menus and boxes of the window lie inside #inside, so they are no miss. */
+const pressedParts = () => (state.open ? [$('inside')] : [$('logo'), $('pill')]);
+const nameOf = (el) => (el === input ? 'message box' : `#${el.id}`);
 function hiddenParts() {
-  const names = shownParts().flatMap((el) => (!shows(el) ? [`${el.id} hidden`] : el !== win && dead(el) ? [`${el.id} takes no clicks`] : []));
+  const names = shownParts().filter((el) => !shows(el)).map((el) => `${nameOf(el)} hidden`);
+  for (const el of pressedParts()) if (shows(el) && dead(el)) names.push(`${nameOf(el)} can't be pressed`);
   if (state.open && !main.firstChild) names.push('nothing in the window');
-  if (state.open && !takesKeys()) names.push('message box takes no keys');
+  if (state.ask) {
+    const box = askBoxes()[0];
+    if (!box) names.push('question missing'); else if (!shows(box)) names.push('question hidden'); else if (deadNo(box)) names.push("No can't be pressed");
+  }
   return names;
 }
 /** What unhide() has set on elements. Taken away when the window next opens or closes. */
@@ -1034,6 +1039,7 @@ function unhide(el) {
     if (n === el && getComputedStyle(n).pointerEvents === 'none') force('pointer-events', 'auto');
   }
 }
+function unhideAll() { for (const el of [...shownParts(), ...askBoxes().flatMap((box) => [box, box.querySelector('button')])]) unhide(el); }
 function unforce() { for (const [el, name] of forced) el.style.removeProperty(name); forced = []; }
 /** How the last opening or closing ended, before anything was repaired. The test counts these. */
 let turned = null, mends = 0;
@@ -1042,7 +1048,11 @@ function checkTurn(mine, before) {
   turned = { round: mine, open: state.open, missing, mended: mends > before };
   if (!missing.length) return;
   note('HIDDEN', missing.join(', '));
-  safely('window', () => shownParts().forEach(unhide));
+  // First what may have been left on, or it would go on stopping keys and clicks.
+  win.classList.remove('waiting');
+  closed.classList.remove('blank', 'moving');
+  closed.classList.toggle('away', state.open);
+  safely('window', unhideAll);
   if (hiddenParts().length) safely('window again', mend);
 }
 /** The boxes of the waiting question; not the one about deleting a chat. */
@@ -1066,7 +1076,7 @@ function checkAsk() {
       safely('window again', mend);
       boxes = askBoxes();
       if (boxes.length !== 1) { safely('question alone', askAlone); boxes = askBoxes(); }
-      safely('question', () => boxes.forEach(unhide));
+      safely('question', unhideAll);
     } finally { mending = false; }
     seen = boxes.filter(inSight).length;
   }
@@ -1090,7 +1100,7 @@ function mend() {
   if (state.open) showPage(state.page || 'chat'); else main.replaceChildren();
   renderAll();
   if (state.open && state.page === 'chat') renderTranscript(true);
-  shownParts().forEach(unhide);
+  unhideAll();
 }
 
 /** The question and nothing else, when the place it belongs to can't be drawn. */

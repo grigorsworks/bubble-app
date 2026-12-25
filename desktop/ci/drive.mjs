@@ -232,8 +232,8 @@ const ui = {
   stopButton: () => page.run(`(() => { const b = document.querySelector('[aria-label="Stop"]:not([hidden])'); b?.click(); return !!b; })()`),
 };
 
-/** Opens and closes 60 times: 20 idle, 20 while Bubble works, 20 with a question waiting. Good is only what can be seen,
-    takes a click in its middle and, in the open window, takes the keyboard. Counted by kind straight after each one
+/** Opens and closes 60 times: 20 idle, 20 while Bubble works, 20 with a question waiting. Good is only what can be seen
+    and takes a click in its middle, a waiting No too; the message box also has to take the keyboard. Counted by kind straight after each one
     ends, before the page repairs anything (hiddenParts in app.js). Then the same with the old rule put back, to know that this test can see it. */
 async function openings() {
   const turn = (what, open, newChat) => page.run(`(async () => {
@@ -242,7 +242,12 @@ async function openings() {
     await window.bubble.${what}();
     if (${newChat}) setTimeout(() => document.querySelector('#new').click(), 150);
     for (let i = 0; i < 240 && !(turned && turned.round > was && turned.round === round); i++) await new Promise((r) => setTimeout(r, 25));
-    return turned && turned.round > was ? { ...turned, skipped: false } : { missing: ['it never ended'], skipped: false };
+    if (!(turned && turned.round > was)) return { missing: ['it never ended'], skipped: false };
+    if (turned.open !== ${open}) return { missing: [], skipped: true }; // it folded or opened by itself meanwhile
+    const missing = [...turned.missing];
+    // Asked here and not in the page, so that nobody loses the keyboard because of it.
+    if (${open} && state.page === 'chat') { const box = document.querySelector('textarea[aria-label="Message"]'); box?.focus(); if (!box || document.activeElement !== box) missing.push('message box takes no keys'); }
+    return { ...turned, missing, skipped: false };
   })()`);
   const sixty = async () => {
     let bad = 0, rounds = 0, mended = 0, skipped = 0;
@@ -256,14 +261,14 @@ async function openings() {
         await until(kind, () => page.run(kind === 'working' ? 'state.busy' : '!!state.ask'), 15000).catch(() => notes.push(`no ${kind} state came`));
       } else await ui.open();
       await sleep(1000);
-      for (let i = 0; i < 20; i++) {
+      // A round that didn't go as asked is done again, but not for ever.
+      for (let i = 0, good = 0; good < 20 && i < 35; i++) {
         const small = await turn('close', false, false), big = await turn('open', true, i % 3 === 1);
+        if (small.skipped || big.skipped) skipped++; else { good++; rounds++; }
         const lost = [...small.missing.map((n) => `${n} when closed`), ...big.missing.map((n) => `${n} when open`)];
         for (const n of lost) names[n] = (names[n] || 0) + 1;
-        rounds++;
         if (lost.length) bad++;
         if (small.mended || big.mended) mended++;
-        if (small.skipped || big.skipped) skipped++;
       }
       if (kind === 'question' && !(await page.run('!!state.ask'))) notes.push('the question had gone');
       fake.script.length = 0;
@@ -272,7 +277,7 @@ async function openings() {
       await idle(15000);
     }
     const which = Object.entries(names).map(([n, c]) => `${n} ${c}×`).join(', ');
-    return { bad, text: `${bad} of ${rounds}${which ? ` (${which})` : ''}${mended ? `, drawn again ${mended}×` : ''}${skipped ? `, ${skipped} rounds were already so` : ''}${notes.length ? `, ${notes.join(', ')}` : ''}` };
+    return { bad, whole: rounds === 60 && !notes.length, text: `${bad} of ${rounds}${which ? ` (${which})` : ''}${mended ? `, drawn again ${mended}×` : ''}${skipped ? `, ${skipped} rounds done again because the window moved by itself` : ''}${notes.length ? `, ${notes.join(', ')}` : ''}` };
   };
   const now = await sixty();
   console.log(`  INSIDE HIDDEN ${now.text}`);
@@ -290,6 +295,7 @@ async function openings() {
   console.log(`  WITH THE OLD RULE ${old.text}`);
   const both = `INSIDE HIDDEN ${now.text}; WITH THE OLD RULE ${old.text}${old.bad ? '' : ', so this run proves nothing about the cause'}`;
   must(!now.bad, both);
+  must(now.whole, `it did not measure 60 whole rounds: ${both}`);
   return both;
 }
 
