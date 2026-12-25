@@ -8,6 +8,7 @@ const { fileURLToPath } = require('url');
 const files = require('./brain/files');
 const { Fold } = require('./fold');
 const { shrink } = require('./front');
+const { Turn } = require('./turn');
 const sandbox = require('./sandbox');
 
 // Linux: Wayland lets no app place its own window, so Bubble runs through XWayland.
@@ -43,7 +44,8 @@ let isOpen = false;
 let anchor = null; // { x: middle of the ghost, y: top of the closed window }
 let closedSize = { ...CLOSED };
 let dragFrom = null;
-let closing = null;
+const turn = new Turn();
+let shrinking = Promise.resolve();
 let assistant, store, hands, keys, voice, timers, notes;
 let settings = { theme: 'system', connection: 'api', provider: 'anthropic', models: {}, baseUrl: '', allowPictures: true, alwaysControl: false, allowed: [], allowAll: false, speak: true };
 
@@ -193,36 +195,41 @@ function place(bounds) {
 
 function openWindow() {
   if (!win) return;
-  clearTimeout(closing);
-  closing = null;
   if (!isOpen) {
     isOpen = true;
     fold.opened();
     if (process.platform !== 'linux') { win.setFocusable(true); win.setSkipTaskbar(true); }
-    tell('open', true);
-    place(openBounds());
+    const from = closedBounds(), to = openBounds();
+    closedSize = { ...CLOSED }; // the page says so again when something is under the pill
+    const { round } = turn.start(250, () => place(openBounds()));
+    tell('open', { open: true, round, spot: spotIn(from, to) });
   }
   if (!shot) { win.show(); win.focus(); }
 }
 
+/** Where the closed window lies in the open one, so that the bubble doesn't move when the window jumps. */
+const spotIn = (small, big) => ({ x: small.x - big.x, y: small.y - big.y, w: small.width, h: small.height, width: big.width, height: big.height });
+
+/** Resolves when the window is small, or was opened again. */
 function closeWindow() {
-  if (!win || !isOpen) return;
+  if (!win || !isOpen) return shrinking;
   isOpen = false;
   fold.closed();
-  tell('open', false);
-  // The window fades inside first, then shrinks.
-  closing = setTimeout(() => {
-    closing = null;
-    if (!win) return;
-    shrink(win, { place: () => place(closedBounds()), still: () => !isOpen, visible: !shot });
-  }, 170);
+  // The page plays the way back first, then the window shrinks.
+  const { round, done } = turn.start(1000, () => {
+    if (win && !win.isDestroyed()) shrink(win, { place: () => place(closedBounds()), still: () => !isOpen, visible: !shot });
+  });
+  const now = win.getBounds(), big = openBounds(); // it may have been moved by hand, or not have grown yet
+  tell('open', { open: false, round, spot: spotIn(closedBounds(), now.width === big.width ? now : big) });
+  shrinking = done;
+  return done;
 }
 
 /** The big window would lie over what Bubble clicks, so it shrinks first. Questions and the answer show under the logo. */
 async function stepAside() {
-  if (shot || (!isOpen && !closing)) return;
-  closeWindow();
-  await new Promise((done) => setTimeout(done, 350));
+  if (shot || (!isOpen && !turn.waiting)) return;
+  await closeWindow();
+  await new Promise((done) => setTimeout(done, 180)); // for the system to follow
 }
 
 /** Also the small window lies on top. While the mouse is at work, clicks go through it. */
@@ -417,13 +424,13 @@ function register() {
   handle('copy', (text) => { clipboard.writeText(words(text, 1000000)); return true; });
 
   handle('window:open', openWindow);
-  handle('window:close', closeWindow);
+  handle('window:close', () => { closeWindow(); });
   handle('app:quit', () => app.quit());
   handle('app:version', () => `${app.getVersion()} beta`);
   handle('lacks', async () => { await findLacks(); return shownSettings(); });
 
   listen('window:drag', (phase) => {
-    if (isOpen) return;
+    if (isOpen || turn.waiting) return;
     const cursor = screen.getCursorScreenPoint();
     if (phase === 'start') dragFrom = { cursor, anchor: { ...anchor } };
     else if (dragFrom && phase === 'move') {
@@ -435,13 +442,15 @@ function register() {
     }
   });
 
+  listen('window:ready', (round) => turn.ready(round));
+
   listen('window:page', (page) => { fold.page = page === 'settings' ? 'settings' : 'chat'; });
 
   // The closed window grows for the question box and shrinks again.
   listen('window:size', (width, height) => {
     if (!Number.isFinite(width) || !Number.isFinite(height)) return;
     closedSize = { width: Math.round(clamp(width, CLOSED.width, 420)), height: Math.round(clamp(height, CLOSED.height, 460)) };
-    if (!isOpen && !closing) place(closedBounds());
+    if (!isOpen && !turn.waiting) place(closedBounds());
   });
 
   listen('link:open', (url) => { if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {}); });

@@ -288,7 +288,7 @@ function build() {
   chatsBox = h('div', { id: 'chats', onscroll: () => { if (state.menu) { state.menu = null; renderChats(); } } });
   settingsRow = h('button', { id: 'settings-row', onclick: () => showPage(state.page === 'settings' ? 'chat' : 'settings') }, icon('settings'), 'Settings');
   side = h('nav', { id: 'side' },
-    h('div', { class: 'brand drag' }, art(Saturn.svg(), 'mini'), 'Bubble'),
+    h('div', { class: 'brand drag' }, h('span', { class: 'mini' }), 'Bubble'),
     h('div', { class: 'searchrow' },
       h('label', { class: 'field' }, icon('search'), search),
       h('button', { id: 'new', title: 'New chat', 'aria-label': 'New chat', onclick: newChat }, icon('plus'))),
@@ -296,7 +296,7 @@ function build() {
   main = h('main', { id: 'main' });
   overlay = h('div');
   menuBox = h('div');
-  win.append(side, main, h('button', { id: 'close', title: 'Shrink back to the bubble', 'aria-label': 'Close', onclick: () => api.close() }, icon('close')), menuBox, overlay);
+  win.append(h('div', { id: 'inside' }, side, main, h('button', { id: 'close', title: 'Shrink back to the bubble', 'aria-label': 'Close', onclick: () => api.close() }, icon('close')), menuBox, overlay));
 }
 
 const found = () => {
@@ -942,40 +942,143 @@ function renderAll() {
   if (state.page === 'chat') { renderTranscript(); renderSend(); }
 }
 
-let hideTimer;
-async function setOpen(open) {
-  clearTimeout(hideTimer);
+// The bubble turns into the window and back in one motion, as on the Mac. The real window can only jump to a new size,
+// so it does that while nothing is drawn for a blink, and the motion plays inside the big one.
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let round = 0, playing = [];
+const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+/** After the next picture is on the screen; not for long where nothing is drawn. */
+const drawn = () => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))), pause(100)]);
+const resized = (fits) => new Promise((done) => {
+  if (fits()) return done();
+  const end = () => { clearTimeout(timer); removeEventListener('resize', check); done(); };
+  const check = () => { if (fits()) end(); };
+  const timer = setTimeout(end, 400);
+  addEventListener('resize', check);
+});
+/** Several motions at once. Each keeps its last picture until halt(), so nothing jumps back in between. */
+function play(list) {
+  playing = list.map(([el, frames, options]) => el.animate(frames, { duration: Motion.MORPH, fill: 'both', ...options }));
+  return Promise.race([Promise.all(playing.map((a) => a.finished)).catch(() => {}), pause(Motion.MORPH + 400)]);
+}
+function halt() { for (const a of playing) a.cancel(); playing = []; }
+/** Lays the closed bubble over the big window, exactly where it was on the screen; without a spot, back in its own window. */
+function layClosed(spot) {
+  for (const [name, value] of Object.entries({ left: spot?.x, top: spot?.y, width: spot?.w, height: spot?.h })) closed.style[name] = spot ? `${value}px` : '';
+  closed.style.right = closed.style.bottom = spot ? 'auto' : '';
+}
+function sizeWindow(spot) {
+  win.style.width = spot ? `${spot.width}px` : '';
+  win.style.height = spot ? `${spot.height}px` : '';
+}
+const mini = () => side.querySelector('.mini');
+/** The logo's place in the window's corner, whether or not the logo is there now. */
+const corner = () => { const m = box(mini()); return { x: m.x + 18, y: m.y + 17, w: 0, h: 0 }; };
+
+async function setOpen({ open, round: theirs, spot }) {
+  const mine = ++round;
   state.open = open;
-  if (open) {
-    closed.classList.add('away');
-    Saturn.show(false);
-    $('ask-box').replaceChildren();
-    win.hidden = false;
-    showPage(state.page || 'chat');
-    showAnswer('');
-    renderSideTimers();
-    loadVoice();
-    if (state.settings.platform === 'linux') api.lacks().then((s) => { state.settings = s; if (state.page === 'settings' && state.settingsPage === 'permissions') buildSettings(); }).catch(() => {});
-    requestAnimationFrame(() => requestAnimationFrame(() => win.classList.add('shown')));
-    if (still) win.classList.add('shown');
-    await Promise.all([loadChats(), loadKeys(), api.settings.get().then((s) => { state.settings = s; })]);
-    if (!state.chat && state.chats[0]) state.chat = await api.chats.get(state.chats[0].id);
-    if (!state.open) return;
-    renderChats();
-    if (state.page === 'chat') renderTranscript(true); else buildSettings();
-  } else {
-    state.menu = state.renaming = state.deleting = state.connecting = null;
-    renderMenu();
-    renderOverlay();
-    win.classList.remove('shown');
-    hideTimer = setTimeout(() => {
-      win.hidden = true;
-      main.replaceChildren();
-      input = sendButton = micButton = null;
-      // A moment later, when the window is small again.
-      setTimeout(() => { closed.classList.remove('away'); Saturn.show(true); renderAskBox(); }, 40);
-    }, 170);
+  await (open ? opening : closing)(spot, () => api.ready(theirs), () => mine === round);
+}
+
+async function opening(spot, ready, current) {
+  halt();
+  // All of the window is made first, unseen, while the bubble is still there.
+  $('ask-box').replaceChildren();
+  sizeWindow(spot);
+  win.classList.add('waiting');
+  win.hidden = false;
+  showPage(state.page || 'chat');
+  showAnswer('');
+  renderSideTimers();
+  loadVoice();
+  if (state.settings.platform === 'linux') api.lacks().then((s) => { state.settings = s; if (state.page === 'settings' && state.settingsPage === 'permissions') buildSettings(); }).catch(() => {});
+  const loaded = Promise.all([loadChats(), loadKeys(), api.settings.get().then((s) => { state.settings = s; })]);
+
+  closed.classList.add('blank');
+  await drawn();
+  if (!current()) return;
+  ready();
+  await resized(() => innerWidth >= spot.width - 1 && innerHeight >= spot.height - 1);
+  if (!current()) return;
+  layClosed(spot);
+  Saturn.move($('logo'));
+  Saturn.show(true);
+  closed.classList.remove('away', 'blank');
+  closed.classList.add('moving');
+  win.classList.remove('waiting');
+  if (state.page === 'chat') input?.focus();
+  if (!still) await play(calm.matches ? [
+    [win, { opacity: [0, 1] }, { duration: 180, easing: 'ease-out' }],
+    [closed, { opacity: [1, 0] }, { duration: 80, easing: 'ease-out' }],
+  ] : morph(false));
+  if (!current()) return;
+  closed.classList.add('away');
+  closed.classList.remove('moving');
+  Saturn.move(mini());
+  halt();
+  sizeWindow();
+
+  // What was read meanwhile goes in now, so that building it doesn't disturb the motion.
+  await loaded.catch(() => {});
+  if (!state.chat && state.chats[0]) state.chat = await api.chats.get(state.chats[0].id);
+  if (!current()) return;
+  renderChats();
+  if (state.page === 'chat') renderTranscript(true); else buildSettings();
+}
+
+async function closing(spot, ready, current) {
+  halt();
+  state.menu = state.renaming = state.deleting = state.connecting = null;
+  renderMenu();
+  renderOverlay();
+  const seen = !win.hidden && !win.classList.contains('waiting');
+  if (seen) {
+    sizeWindow(spot);
+    layClosed(spot);
+    Saturn.move($('logo'));
+    closed.classList.remove('away', 'blank');
+    closed.classList.add('moving');
+    if (!still) await play(calm.matches ? [
+      [win, { opacity: [1, 0] }, { duration: 150, easing: 'ease-out' }],
+      [closed, { opacity: [0, 1] }, { duration: 150, easing: 'ease-out' }],
+    ] : morph(true));
+    if (!current()) return;
   }
+  win.hidden = true;
+  win.classList.remove('waiting');
+  main.replaceChildren();
+  input = sendButton = micButton = null;
+  closed.classList.add('blank');
+  halt();
+  await drawn();
+  if (!current()) return;
+  ready();
+  await resized(() => innerWidth < 500);
+  if (!current()) return;
+  layClosed();
+  sizeWindow();
+  closed.classList.remove('moving', 'blank', 'away');
+  Saturn.move($('logo'));
+  Saturn.show(true);
+  renderAskBox();
+}
+
+/** Growing out of the pill, or `back` into it. The pill, the glass, what is in it and the logo, as in BubbleView.swift. */
+function morph(back) {
+  const logo = $('logo'), pill = box($('pill')), all = box(win), spot = { x: logo.offsetLeft + box(closed).x, y: logo.offsetTop + box(closed).y, w: logo.offsetWidth, h: logo.offsetHeight };
+  const { glass, inside } = Motion.frames(back ? all : pill, back ? pill : all, all);
+  const way = [{ transform: 'translate(0px, 0px) scale(1)' }, { transform: Motion.flight(spot, corner(), 0.55) }], light = [{ opacity: 1 }, { opacity: 0 }];
+  if (back) { way.reverse(); light.reverse(); }
+  return [
+    [win, glass, {}],
+    [$('inside'), inside, {}],
+    [$('inside'), { opacity: back ? [1, 0] : [0, 1] }, back ? { duration: 150, easing: 'ease-out' } : { duration: 160, delay: 30, easing: 'ease-out' }],
+    [$('pill'), { opacity: back ? [0, 1] : [1, 0] }, back ? { duration: 140, delay: 110, easing: 'ease-out' } : { duration: 80, easing: 'ease-out' }],
+    [logo, way, { easing: Motion.ease }],
+    [Saturn.glow(), light, { easing: Motion.ease }],
+  ];
 }
 
 addEventListener('keydown', (e) => {

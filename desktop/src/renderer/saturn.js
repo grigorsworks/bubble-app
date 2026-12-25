@@ -77,9 +77,12 @@ const Saturn = (() => {
     mount(holder) {
       holder.insertAdjacentHTML('beforeend', svg()); // Fixed markup that ships with Bubble.
       const root = holder.lastElementChild, one = (name) => root.querySelector(name);
-      live = { body: one('.body'), ring: one('.ring'), arcs: root.querySelectorAll('.arc'), far: one('.far'), near: one('.near'), being: one('.being'), ry: RY };
+      live = { root, body: one('.body'), ring: one('.ring'), arcs: root.querySelectorAll('.arc'), far: one('.far'), near: one('.near'), being: one('.being'), ry: RY };
       next();
     },
+    /** The same logo goes on moving in another holder: the window's corner, or back above the pill. */
+    move(holder) { if (live && live.root.parentNode !== holder) holder.append(live.root); },
+    glow: () => live.root.querySelector('.glow'),
     show(on) { shown = !!on; next(); },
     pause(on) { paused = !!on; next(); },
     /** How loud the person is, 0 to 1. */

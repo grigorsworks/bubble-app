@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('bubble', {
   open: invoke('window:open'), close: invoke('window:close'), quit: invoke('app:quit'), version: invoke('app:version'),
   drag: (phase) => ipcRenderer.send('window:drag', phase),
   size: (width, height) => ipcRenderer.send('window:size', width, height),
+  ready: (round) => ipcRenderer.send('window:ready', round),
   page: (name) => ipcRenderer.send('window:page', name),
   link: (url) => ipcRenderer.send('link:open', url),
   on: (name, handler) => {
