@@ -361,12 +361,14 @@ public static class Hands {
     // ---------- reading ----------
 
     class Pane { public AutomationElement el; public double x, y, w, h; public bool upDown, sideways; public double down, across; }
-    class Node { public AutomationElement el; public Hashtable rec; public bool off; public bool web; public Pane pane; public List<Node> kids = new List<Node>(); }
+    class Node { public AutomationElement el; public Hashtable rec; public bool off; public bool web; public Pane pane; public Node button; public List<Node> kids = new List<Node>(); }
 
     static readonly List<Node> known = new List<Node>(); // number n is known[n - 1]
     static Pane mainPane;
     static RECT knownRect;
     static CacheRequest cache;
+    // What a click on something inside of it presses.
+    static readonly List<string> pressed = new List<string> { "Button", "Hyperlink", "SplitButton", "CheckBox", "RadioButton", "MenuItem", "TabItem" };
     static readonly List<string> quiet = new List<string> { "Pane", "Group", "Custom", "Image", "Separator", "ScrollBar", "Thumb", "TitleBar", "ToolBar", "List", "Table", "Tree" };
     static readonly List<string> endless = new List<string> { "List", "DataGrid", "Table", "Tree" };
 
@@ -545,6 +547,7 @@ public static class Hands {
                         var n = new Node();
                         n.el = e;
                         n.pane = parent.pane;
+                        n.button = parent.rec != null && pressed.Contains(Role(parent.el.Cached.ControlType)) ? parent : parent.button;
                         n.off = parent.off || c.IsOffscreen;
                         // Some apps call a thing visible although it is scrolled away.
                         var pane = parent.pane;
@@ -592,6 +595,7 @@ public static class Hands {
         Collect(top, true, known);
         var records = new object[known.Count];
         for (int i = 0; i < records.Length; i++) { known[i].rec["n"] = i + 1; records[i] = known[i].rec; }
+        foreach (var k in known) if (k.button != null && k.button.rec != null && k.button.rec.ContainsKey("n")) k.rec["in"] = k.button.rec["n"];
 
         // The list or page in the middle of the window, else the biggest one.
         double mx = (knownRect.Left + knownRect.Right) / 2.0, my = (knownRect.Top + knownRect.Bottom) / 2.0;

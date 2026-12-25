@@ -1185,34 +1185,34 @@ async function main() {
     await sleep(2000);
   }
 
-  await step('A click on the picture inside “Buy now” asks although everything is allowed', async () => {
+  await step('A click on the picture inside “Buy now” asks although everything is allowed, also when it fills the button', async () => {
     const child = browser(`${fake.url}/icon`), notes = [];
     try {
       await sleep(8000);
-      for (const answer of ['No', 'Yes']) {
+      for (const [name, at] of [['buy', '270,610'], ['filled', '690,560']]) for (const answer of ['No', 'Yes']) {
         await ui.set('allowAll', true);
         const before = bought().length;
         let result = '', screen = '';
-        watch('the picture inside “Buy now”', answer);
-        await browserInFront([500, 650]);
-        const [first, after] = clickAndSay('500,610', (r) => { result = r; });
+        watch(`the picture inside “Buy now” (${name})`, answer);
+        await browserInFront([490, 650]); // between the two
+        const [first, after] = clickAndSay(at, (r) => { result = r; });
         fake.script = [() => ({ calls: [['read_screen', {}]] }), (m) => { screen = lastResult(m); return first; }, after];
         await ui.say('Click the picture on the button.');
         const questions = (await follow(() => answer, 90000)).filter((t) => !/control your computer/i.test(t));
         await sleep(1500);
         const clicks = bought().slice(before);
         must(questions[0]?.includes('This may cost money.'), `the question was: ${questions[0] || `none. Bubble said: ${result.slice(0, 200)}`}`);
-        must(clicks.join() === (answer === 'Yes' ? 'CLICK buy' : ''), `after ${answer} the page saw: ${clicks.join(', ') || 'no click'}. Bubble said: ${result.slice(0, 200)}`);
-        notes.push(`${answer}: ${questions[0].split('\n')[0]}`);
-        if (answer === 'No') notes.push(`listed: ${screen.split('\n').filter((l) => /button|image|icon/i.test(l)).slice(0, 4).join('; ').slice(0, 200)}`);
+        must(clicks.join() === (answer === 'Yes' ? `CLICK ${name}` : ''), `${name}, after ${answer} the page saw: ${clicks.join(', ') || 'no click'}. Bubble said: ${result.slice(0, 200)}`);
+        notes.push(`${name}, ${answer}: ${questions[0].split('\n')[0]}`);
+        if (name === 'buy' && answer === 'No') notes.push(`listed: ${screen.split('\n').filter((l) => /button|image|icon/i.test(l)).slice(0, 4).join('; ').slice(0, 200)}`);
       }
       return notes.join(' / ');
     } finally { end(child); }
-  });
+  }, 240000);
   await sleep(1500);
 
-  // The page draws its list anew while the question is up. With another product the yes must not count. With the same one it
-  // may be lost, but then Bubble has to say so, and what happens the next time is written down.
+  // The page draws its list anew while the question is up. With another product the yes must not count. With the same one,
+  // drawn anew once, it does.
   await step('A shop draws its list anew while the question is up', async () => {
     const can = { name: 'Watering can', price: '12.50 EUR' }, notes = [];
     const child = browser(`${fake.url}/redrawn`);
@@ -1241,6 +1241,7 @@ async function main() {
         must(asked, `${what}: no question was asked. Screen: ${screen.slice(0, 300)}`);
         if (!same) must(!clicks.length, `${what}: THE YES WAS USED FOR SOMETHING ELSE: ${clicks.join(', ')}`);
         else must(clicks.length <= 1 && clicks.every((c) => c === 'CLICK buy Watering can'), `${what}: the page saw ${clicks.join(', ')}`);
+        if (what === 'the same product, drawn anew once') must(clicks.length === 1 && said.length === 1, `${what}: not clicked at the first try. Bubble said: ${said[0]}`);
         if (!clicks.length) must(/Read the screen/.test(said.at(-1) || ''), `${what}: lost without saying why: ${said.at(-1)}`);
         notes.push(`${what}: ${clicks.length ? `clicked at try ${said.length}` : 'not clicked'}, asked ${asked}×${said.length > 1 || !clicks.length ? `; Bubble said: ${said[0].replace(/\s+/g, ' ').slice(0, 130)}` : ''}`);
       }

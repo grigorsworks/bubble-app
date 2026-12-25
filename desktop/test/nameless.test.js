@@ -599,21 +599,25 @@ test('an identity that changes at every reading loses no yes', async () => {
   let n = 0; const read = t.b.snapshot; t.b.snapshot = async () => { const s = await read(); n++; for (const e of s.elements) if (e.id) e.id += `-${n}`; return s; };
   assert.ok(!(await (await go(t, press)).run()).isError); assert.strictEqual(acts(t.log).length, 1);
 });
-test('another button with the same name at the same place is refused, and one that is only drawn anew costs one more question at most', async () => {
-  for (const [way, c] of Object.entries(twice)) {
-    const make = () => { const u = shop({}, {}, ''); ids(u); Object.assign(u.s.elements[1], { label: 'Buy now', focused: way.includes('key') || way.includes('typing') }); return u; };
-    const u = make(), { out } = await meanwhile(u, c, (s) => { s.elements[1].id = 'a2'; });
-    assert.ok(out.isError, way); assert.match(out.text, /another one than the user agreed to.*Read the screen, call it again and Bubble will ask/); assert.deepStrictEqual(acts(u.log), [], way);
-    assert.ok(!(await (await go(u, { ...c, id: 'd' })).run()).isError, `${way}: asked anew`); assert.strictEqual(acts(u.log).length, 1);
-    // A page that draws it anew all the time: seen by looking twice before the question. Another product is still refused.
-    for (const other of [false, true]) {
-      const v = make(), read = v.b.snapshot; let n = 0;
-      v.b.snapshot = async () => { const s = await read(); s.elements[1].id = `a${n++}`; return s; };
-      Object.assign(v.s.elements[0], { label: 'Lamp 24.99 EUR', x: 300, y: 210 });
-      const got = await meanwhile(v, c, (s) => { if (other) s.elements[0].label = 'Phone 499 EUR'; });
-      assert.strictEqual(!got.out.isError, !other, `${way}: ${got.out.text}`); assert.strictEqual(acts(v.log).length, other ? 0 : 1);
-    }
+test('a button that the page draws anew keeps its yes only when everything around it is exactly the same', async () => {
+  const cases = {
+    'the same product': ['iPhone 15', () => {}, true], 'a clock beside it': ['iPhone 15, ends in 00:12', (s) => { s.elements[0].label = 'iPhone 15, ends in 00:07'; }, true],
+    'the page shifted': ['iPhone 15', (s) => { for (const e of s.elements) e.y += 9; }, true], 'the next model for the same price': ['iPhone 15', (s) => { s.elements[0].label = 'iPhone 16'; }, false],
+    'its label stands elsewhere': ['iPhone 15', (s) => { s.elements[0].x += 120; }, false], 'nothing around it to compare': ['', () => {}, false],
+  };
+  for (const [what, [label, change, ok]] of Object.entries(cases)) for (const y of [210, 150]) for (const [way, c] of Object.entries(twice)) for (const all of [false, true]) {
+    const t = shop({}, {}, ''); ids(t); let n = 0;
+    Object.assign(t.s.elements[0], { label, x: y > 200 ? 300 : 110, y, h: 20 }); Object.assign(t.s.elements[1], { label: 'Buy now', focused: way.includes('key') || way.includes('typing') });
+    // Once while the question is up, or at every single reading.
+    if (all) { const read = t.b.snapshot; t.b.snapshot = async () => { const s = await read(); s.elements[1].id = `a${n++}`; return s; }; }
+    const { out } = await meanwhile(t, c, (s) => { s.elements[1].id = 'a2'; change(s); });
+    assert.strictEqual(!out.isError, ok, `${what}, ${y}, ${way}, ${all ? 'always' : 'once'}: ${out.text}`); assert.strictEqual(acts(t.log).length, ok ? 1 : 0);
+    if (!ok) assert.match(out.text, /another one than the user agreed to.*Read the screen, call it again and Bubble will ask/);
   }
+  // The browser's own bars say nothing about the page.
+  const b = shop({}, {}, ''); ids(b);
+  b.s.elements = [el(1, 'Address and search bar', { role: 'Edit', x: 100, y: 60, h: 30 }), { ...b.s.elements[1], label: 'Buy now' }, el(3, 'Shop', { role: 'Document', x: 0, y: 100, w: 1000, h: 900 }), ...b.s.elements.slice(2)];
+  assert.ok((await meanwhile(b, press, (s) => { s.elements[1].id = 'a2'; })).out.isError);
   // Without a name, but with the same address: the same one, drawn anew.
   const l = shop({}, { link: 'https://shop.example/checkout?item=1' }, ''); ids(l);
   assert.ok(!(await meanwhile(l, press, (s) => { s.elements[1].id = 'a2'; })).out.isError); assert.strictEqual(acts(l.log).length, 1);
@@ -660,6 +664,29 @@ test('the picture or the words inside a button count as the button', async () =>
   const t = shop({}, {}, ''), seen = []; t.s.elements.push(inner('image'));
   t.b.drawnOn = async (p) => { seen.push(p.w); return 'Buy now'; };
   assert.strictEqual((await go(t, ways.place)).v.pays, true); assert.deepStrictEqual(seen, [120]);
+  // By its number the thing itself is pressed, though it is judged as the button around it.
+  for (const [role, name, drawn] of [['image', 'Buy now', ''], ['Button', 'Buy now', ''], ['image', '', 'Buy now']]) {
+    const d = shop({ clickAt: async (x, y) => { d.log.push(`click ${x},${y}`); }, press: async (n) => { d.log.push(`press ${n}`); return role === 'Button'; } }, {}, drawn);
+    d.s.elements = [el(1, 'Three photos', { role: 'Text', x: 600, y: 50 }), el(2, name), inner(role)];
+    const { v, run } = await go(d, ways.number); assert.strictEqual(v.pays, true, role);
+    assert.ok(!(await run()).isError); assert.deepStrictEqual(acts(d.log), role === 'Button' ? ['press 3'] : ['press 3', 'click 120,220'], role);
+  }
+  // Whatever the size of the picture, and in whatever order they are listed. `at`: a place on both of them.
+  const boxes = { inside: [110, 210, 20, 20], 'the same size': [100, 200, 120, 40], 'a pixel larger': [99, 199, 122, 42], 'over one edge': [99, 205, 60, 30], 'sticking out below': [110, 210, 40, 45] };
+  for (const [size, [x, y, w, h]] of Object.entries(boxes)) for (const first of [false, true]) for (const label of ['', 'Cart']) for (const [way, c] of Object.entries({ place: call('click', { at: '120,220' }), number: call('click', { element: 3 }) })) {
+    const t = shop({}, {}, ''), what = `${size}, ${first ? 'listed first' : 'listed after'}, “${label}”, ${way}`, both = [el(2, 'Buy now'), el(3, label, { role: 'image', x, y, w, h })];
+    t.s.elements = [el(1, 'Three photos', { role: 'Text', x: 600, y: 50 }), ...(first ? both.reverse() : both)];
+    const { v } = await go(t, c); assert.strictEqual(v.pays, true, what);
+    if (way === 'number') assert.match(v.why, label ? /Buy now.*The click goes to “Cart” on it/ : /Buy now.*The click goes to a picture on it/);
+  }
+  // A picture beside the button that the page still counts as a part of it.
+  const part = shop({}, {}, ''); part.s.elements = [el(1, 'Three photos', { role: 'Text', x: 600, y: 50 }), el(2, 'Buy now'), el(3, '', { role: 'image', x: 100, y: 250, in: 2 })];
+  assert.strictEqual((await go(part, ways.number)).v.pays, true); delete part.s.elements[2].in; assert.ok(!(await go(part, { ...ways.number, id: 'd' })).v.pays);
+  // A heart on a card that is a paying button itself: No presses nothing, Yes presses the heart and never the card.
+  const card = shop({ press: async (n) => { card.log.push(`press ${n}`); } }, { code: 'icon-heart' }, '');
+  card.s.elements = [el(1, 'Three photos', { role: 'Text', x: 600, y: 50 }), el(2, 'Buy now, table lamp', { w: 400, h: 300 }), el(3, '', { x: 450, y: 210, w: 30, h: 30 })];
+  const heart = await go(card, ways.number); assert.strictEqual(heart.v.pays, true); assert.match(heart.v.why, /The click goes to something without a name on it/); assert.deepStrictEqual(acts(card.log), []);
+  assert.ok(!(await heart.run()).isError); assert.deepStrictEqual(acts(card.log), ['press 3']);
   // A button that doesn't pay leaves what lies on it as it was, and a button with its own name inside a link stays itself.
   const n = shop({}, {}, () => { throw new Error('no picture'); }); n.s.elements = [el(1, 'Three photos', { role: 'Text', x: 600, y: 50 }), el(2, 'Next'), inner('image')];
   assert.strictEqual((await go(n, ways.place)).v.pays, true);

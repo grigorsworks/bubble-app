@@ -80,23 +80,27 @@ const box = (e) => [e.x, e.y, e.w, e.h].join();
 /** What can be known about it, to compare later. */
 function facts(snap, e) {
   if (!snap || !e) return null;
-  const middle = (x) => x.y + x.h / 2, around = (x) => x.x <= e.x && x.y <= e.y && x.x + x.w >= e.x + e.w && x.y + x.h >= e.y + e.h;
+  const middle = (x) => x.y + x.h / 2, contains = (x) => x.x <= e.x && x.y <= e.y && x.x + x.w >= e.x + e.w && x.y + x.h >= e.y + e.h;
   const others = whole(snap.elements.filter((x) => x !== e && !x.secret && !x.offscreen && x.label && x.w > 0 && x.h > 0));
+  // The browser's own bars stay the same whatever the page shows.
+  const page = snap.elements.find((x) => /^document/i.test(x.role) && x.w > 0 && contains(x)), shown = page ? others.filter((x) => x !== page && middle(x) >= page.y) : others;
+  const near = (more) => shown.filter((x) => (middle(x) >= e.y - more && middle(x) < e.y + Math.max(e.h, 1) + more)
+    || (middle(x) < e.y + more && e.y - (x.y + x.h) <= ABOVE + more && x.x < e.x + e.w && x.x + x.w > e.x && !contains(x))).map((x) => [x.label, x.x - e.x, x.y - e.y]);
   return {
+    around: { inner: near(0), wide: near(EDGE) },
     id: e.id || '', label: e.label || '', place: box(e), ...{ link: '', code: '', drawn: '', ...e.newest },
     // The product and the price stand on the same line, or above it as on most shop pages. The nearest first.
     beside: part(...[0, EDGE].map((more) => others.filter((x) => middle(x) >= e.y - more && middle(x) < e.y + Math.max(e.h, 1) + more).sort((x, y) => x.x - y.x).map((x) => x.label))),
-    above: part(...[0, EDGE].map((more) => others.filter((x) => middle(x) < e.y + more && e.y - (x.y + x.h) <= ABOVE + more && x.x < e.x + e.w && x.x + x.w > e.x && !around(x))
+    above: part(...[0, EDGE].map((more) => others.filter((x) => middle(x) < e.y + more && e.y - (x.y + x.h) <= ABOVE + more && x.x < e.x + e.w && x.x + x.w > e.x && !contains(x))
       .sort((x, y) => y.y + y.h - x.y - x.h).map((x) => x.label))),
   };
 }
 /** Leaves out the labels that had already changed between two readings before the question, such as “Anna just bought this”.
-    Their prices still count. The same for the identity, when the page keeps drawing the same button anew. */
+    Their prices still count. */
 function calm(then, later) {
   if (!then || !later) return then;
-  const anew = (then.label && then.label === later.label) || (then.link && then.link === later.link);
   const still = (k) => ({ ...then[k], labels: then[k].labels.filter((l) => later[k].wide.some((m) => sameWords(l, m))) });
-  return { ...then, id: anew && later.id && later.id !== then.id ? '' : then.id, beside: still('beside'), above: still('above') };
+  return { ...then, beside: still('beside'), above: still('above') };
 }
 
 /** How many things that look the same in two readings also kept their identity. Not every program gives a lasting one. */
@@ -106,6 +110,16 @@ function kept(a, b) {
   return { same: both.filter((e) => then.get(key(e)) === e.id).length, all: both.length };
 }
 const steady = (k) => k.all >= 3 && k.same >= k.all * 0.8;
+
+const exact = (text) => String(text || '').replace(CLOCK, ':').replace(/\s+/g, ' ').trim();
+/** Another identity: a swapped “Buy now” has the same name at the same place, but so has the same one that the page drew anew.
+    It is the same for the user only when its name, all labels around it with their digits, and their places seen from it are the same. */
+function drawnAnew(then, now) {
+  const known = then.label ? exact(then.label) === exact(now.label)
+    : (then.drawn && now.drawn && sameText(then.drawn, now.drawn)) || (names(then.code).length > 0 && list(names(then.code), names(now.code)));
+  const has = (all, [text, x, y]) => all.some(([t, a, b]) => exact(t) === exact(text) && Math.abs(a - x) <= 6 && Math.abs(b - y) <= 6);
+  return !!known && then.around.inner.length > 0 && then.around.inner.every((l) => has(now.around.wide, l)) && now.around.inner.every((l) => has(then.around.wide, l));
+}
 
 /** What says that it is another one now, in a word or two. Empty when nothing does. */
 function swapped(then, now, ids) {
@@ -117,8 +131,7 @@ function swapped(then, now, ids) {
     if (pricesDiffer(then[k], now[k])) return `price ${where} it`;
     if (apart(then[k], now[k], k === 'above' ? NEAREST : Infinity)) return `text ${where} it`;
   }
-  // A swapped “Buy now” has the same name at the same place. Only the same address says that it is the same one drawn anew.
-  if (then.id && now.id && then.id !== now.id && steady(ids) && !(then.link && then.link === now.link)) return 'button itself';
+  if (then.id && now.id && then.id !== now.id && steady(ids) && !(then.link && then.link === now.link) && !drawnAnew(then, now)) return 'button itself';
   return '';
 }
 

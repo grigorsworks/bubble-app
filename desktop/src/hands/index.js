@@ -164,23 +164,36 @@ function windowRect(snap) {
 }
 const PRESSED = ['button', 'link', 'menuitem', 'checkbox', 'radio', 'tab'];
 /** A page often lists the picture or the words inside a button by themselves, above all on Linux. A click there presses the
-    button. So it counts when it may cost money, or when neither has a name and the button is what has to be looked at. */
-function holder(snap, e) {
-  if (!snap || !e || e.role === 'ocr' || !(e.w > 0 && e.h > 0)) return e;
-  const app = appOf(snap), bare = risk.nameless(e.label);
-  if (!bare && PRESSED.includes(risk.element(e, app).kind)) return e;
-  const around = snap.elements.filter((x) => x !== e && !x.offscreen && x.x <= e.x && x.y <= e.y && x.x + x.w >= e.x + e.w && x.y + x.h >= e.y + e.h
-    && x.w * x.h > e.w * e.h && PRESSED.includes(risk.element(x, app).kind)).sort((a, b) => a.w * a.h - b.w * b.h);
-  return around.find((x) => risk.pays(risk.judge({ name: 'click', arguments: {} }, scene(snap, x))))
-    || (bare && !PRESSED.includes(risk.element(e, app).kind) && around.find((x) => applies(snap, x) && buttonSized(x, app))) || e;
+    button. So what counts is the point that gets clicked: anything there that can be pressed, of any size and in any order, and
+    the buttons it is part of (`in`). The first of them that may cost money is judged, or the button when neither has a name. */
+function holder(snap, e, p = null) {
+  if (!snap || !e || !(e.w > 0 && e.h > 0)) return e;
+  const app = appOf(snap), bare = risk.nameless(e.label), presses = (x) => PRESSED.includes(risk.element(x, app).kind);
+  p ||= center(e);
+  // Scaled screens are off by a pixel.
+  const there = (x) => x.w > 0 && x.h > 0 && p.x >= x.x - 2 && p.y >= x.y - 2 && p.x <= x.x + x.w + 2 && p.y <= x.y + x.h + 2;
+  const parts = new Set();
+  for (let up = e, i = 0; up?.in && i < 8; i++) { up = snap.elements.find((x) => x.n === up.in); if (up) parts.add(up); }
+  // A button with a name of its own inside a link is itself.
+  const own = !bare && presses(e), larger = (x) => x.w * x.h > e.w * e.h && x.x <= e.x + 2 && x.y <= e.y + 2 && x.x + x.w >= e.x + e.w - 2 && x.y + x.h >= e.y + e.h - 2;
+  const all = snap.elements.filter((x) => x !== e && !x.offscreen && (parts.has(x) || there(x)) && presses(x) && !(own && (parts.has(x) || larger(x))))
+    .sort((a, b) => a.w * a.h - b.w * b.h);
+  return all.find((x) => pays(snap, x)) || (bare && !presses(e) && all.find((x) => applies(snap, x) && buttonSized(x, app))) || e;
 }
-/** The smallest thing that lies at a point, or the button it belongs to. */
-const at = (snap, p) => holder(snap, snap.elements.filter((e) => !e.offscreen && inside(e, p)).sort((a, b) => a.w * a.h - b.w * b.h)[0] || null);
-/** What a call names by its number. */
-const numbered = (snap, call) => {
-  const n = num(call.arguments?.element), e = n == null ? null : snap?.elements.find((x) => x.n === n) || null;
-  return call.name === 'click' ? holder(snap, e) : e;
-};
+const pays = (snap, x) => risk.pays(risk.judge({ name: 'click', arguments: {} }, scene(snap, x)));
+/** The smallest thing that lies at a point. */
+const lowest = (snap, p) => snap.elements.filter((e) => !e.offscreen && inside(e, p)).sort((a, b) => a.w * a.h - b.w * b.h)[0] || null;
+/** The same, or the button it belongs to. */
+const at = (snap, p) => holder(snap, lowest(snap, p), p);
+/** What a call names by its number, and what that is judged as. */
+const named = (snap, call) => { const n = num(call.arguments?.element); return (n != null && snap?.elements.find((x) => x.n === n)) || null; };
+const numbered = (snap, call) => { const e = named(snap, call); return call.name === 'click' ? holder(snap, e) : e; };
+/** The question names both, when one lies on the other. */
+function both(rule, snap, e, held) {
+  if (!e || !held || e === held || rule.risk !== 'ask') return rule;
+  const what = e.label ? `“${clean(e.label, 60)}”` : /image|icon|graphic/i.test(e.role) ? 'a picture' : 'something without a name';
+  return { ...rule, why: `${rule.why} The click goes to ${what} on it.` };
+}
 const screenPoint = (rect, p) => ({ x: Math.round(rect.x + (p.x / 1000) * (rect.w - 1)), y: Math.round(rect.y + (p.y / 1000) * (rect.h - 1)) });
 
 /** What a yes is given for: this element, in this window of this app, with this question open. */
@@ -196,20 +209,20 @@ function weigh(call, snap) {
   if (call.name === 'click' && !given(a.element) && given(a.at)) {
     const spots = places(a.at), rect = windowRect(snap);
     if (spots && rect) {
-      const seen = spots.map((p) => scene(snap, at(snap, screenPoint(rect, p))));
-      const rules = seen.map((s) => risk.judge(call, s)), named = risk.paying(rules);
-      return { rule: risk.together(rules), target: seen.map(aim), facts: spots.map((p) => facts(snap, at(snap, screenPoint(rect, p)))), flags: rules.map((r, i) => (risk.pays(r) ? (i === named ? 'pay' : 'more') : r.risk)) };
+      const points = spots.map((p) => screenPoint(rect, p)), held = points.map((p) => at(snap, p)), seen = held.map((e) => scene(snap, e));
+      const rules = seen.map((s, i) => both(risk.judge(call, s), snap, lowest(snap, points[i]), held[i])), first = risk.paying(rules);
+      return { rule: risk.together(rules), target: seen.map(aim), facts: held.map((e) => facts(snap, e)), flags: rules.map((r, i) => (risk.pays(r) ? (i === first ? 'pay' : 'more') : r.risk)) };
     }
   }
   const e = numbered(snap, call), s = scene(snap, e);
-  let rule = risk.judge(call, s), named = 0;
+  let rule = both(risk.judge(call, s), snap, named(snap, call), e), first = 0;
   if (call.name === 'press_keys') {
     const each = risk.presses(a.keys, s);
-    named = risk.paying(each);
+    first = risk.paying(each);
     // Bubble stops before a later key that may pay, so the question is only about the keys before it. Else the yes would be for nothing.
-    if (named > 0 && rule.risk !== 'never') rule = risk.together(each.slice(0, named));
+    if (first > 0 && rule.risk !== 'never') rule = risk.together(each.slice(0, first));
   }
-  return { facts: [facts(snap, e || snap.elements.find((x) => x.focused))], rule, named, target: call.name === 'open_url' || call.name === 'open_app' ? '' : aim(s) };
+  return { facts: [facts(snap, e || snap.elements.find((x) => x.focused))], rule, named: first, target: call.name === 'open_url' || call.name === 'open_app' ? '' : aim(s) };
 }
 
 // ---------- still the same? ----------
@@ -479,15 +492,18 @@ function createHands(makeBackend, { log = null, aside = null } = {}) {
     };
     /** Finds it, scrolls it into view when needed, and checks that it is still the same one. */
     const locate = async (n) => {
+      // A picture on a button is judged as the button, but what is pressed stays the thing that was named.
+      const judgedBy = (now, x) => (call.name === 'click' ? holder(now, x) : x);
       let snap = await fresh(true);
       let e = again(snap, n);
       const judge = () => {
         const w = weigh({ ...call, arguments: { ...a, element: e.n } }, snap);
-        allow(w.rule, w.target, { thing: seenNow(snap, e) });
+        allow(w.rule, w.target, { thing: seenNow(snap, judgedBy(snap, e)) });
         return w;
       };
       if (!e.offscreen) {
-        ({ snap, e } = await known(snap, (now) => again(now, n), true));
+        ({ snap } = await known(snap, (now) => judgedBy(now, again(now, n)), true));
+        e = again(snap, n);
         if (e.offscreen) throw new Halt('Not done: that element is no longer there. Read the screen again.');
         return { snap, e, judge };
       }
@@ -497,7 +513,8 @@ function createHands(makeBackend, { log = null, aside = null } = {}) {
       await untouched();
       if (await b.reveal(e.n) === false) throw new Halt(`“${name}” is off the screen and could not be scrolled into view. Scroll to it and read the screen again.`);
       await sleep(120);
-      ({ snap, e } = await known(await fresh(true), (now) => again(now, n, true), true));
+      ({ snap } = await known(await fresh(true), (now) => judgedBy(now, again(now, n, true)), true));
+      e = again(snap, n, true);
       const rect = snap.rect || snap.frame;
       if (e.offscreen || (rect && rect.w > 0 && e.w > 0 && !inside(rect, center(e)))) throw new Halt(`“${name}” is still off the screen. Scroll to it and read the screen again.`);
       return { snap, e, judge };
@@ -546,7 +563,7 @@ function createHands(makeBackend, { log = null, aside = null } = {}) {
       if (!['', 'double', 'right'].includes(kind)) throw new Halt('“kind” can be double or right.');
       const opts = { right: kind === 'right', double: kind === 'double' };
       if (given(a.element)) {
-        const { snap, e, judge: check } = await locate(numbered(before, call)?.n ?? num(a.element));
+        const { snap, e, judge: check } = await locate(num(a.element));
         const name = e.label ? `“${clean(e.label, 60)}”` : 'it';
         if (e.enabled === false) throw new Halt(`${name} is disabled right now.`);
         check();

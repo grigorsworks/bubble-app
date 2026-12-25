@@ -227,6 +227,7 @@ WEB = roles("DOCUMENT_WEB")
 MAIN_WINDOWS = roles("FRAME", "WINDOW")
 LINKS = roles("LINK")
 SAYS_MORE = roles("LINK", "PUSH_BUTTON", "BUTTON")
+PRESSED = SAYS_MORE + CHECKS + roles("MENU_ITEM", "PAGE_TAB")
 
 
 class Known:
@@ -345,8 +346,8 @@ def snapshot(request):
     out, hidden, panes = [], [], []
     visited = 0
     cut = False
-    # (thing, the pane it is in, already out of view, part of a web page)
-    near = [(c, None, False, False) for c in children(window)][::-1]
+    # (thing, the pane it is in, already out of view, part of a web page, the button it is in)
+    near = [(c, None, False, False, None) for c in children(window)][::-1]
     far = []
     while near or far:
         late = not near
@@ -355,7 +356,7 @@ def snapshot(request):
             break
         if late and len(hidden) >= MAX_HIDDEN:
             break
-        acc, pane, off, web = (far if late else near).pop()
+        acc, pane, off, web, button = (far if late else near).pop()
         visited += 1
         role = safe(acc.get_role)
         if role is None:
@@ -375,6 +376,10 @@ def snapshot(request):
         off = off or not showing or bool(box and clip and overlap(box, clip) is None)
         item = describe(acc, role, state_set, box, off)
         if item is not None:
+            if button is not None:
+                item["in"] = button  # its number, once it has one
+            if role in PRESSED:
+                button = item
             (hidden if off else out).append((item, Known(acc, role, item, box, pane)))
             if web:
                 page += 1
@@ -388,11 +393,14 @@ def snapshot(request):
             if pane is not None and role in VIEWPORTS:
                 inner.bars = pane.bars  # a viewport is moved by the bars around it
             panes.append(inner)
-        (far if off else near).extend([(c, inner, off, web or role in WEB) for c in children(acc, box)][::-1])
+        (far if off else near).extend([(c, inner, off, web or role in WEB, button) for c in children(acc, box)][::-1])
     listed = out + hidden[:MAX_HIDDEN]
     for number, (item, known) in enumerate(listed, 1):
         item["n"] = number
         elements.append(known)
+    for item, _ in listed:
+        if "in" in item:
+            item["in"] = item["in"].get("n", 0)
     result = {"app": app, "pid": pid, "window": clean(safe(window.get_name, "")), "windowId": window_id(window),
               "frame": frame, "truncated": cut, "elements": [item for item, _ in listed]}
     if main:  # a small window of the browser, such as "Save as", has no page

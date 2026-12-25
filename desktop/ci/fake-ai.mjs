@@ -29,9 +29,10 @@ export const PAGES = {
 <button class="p" style="left:68vw" data-name="none"><svg width="90" height="90" viewBox="0 0 90 90"><path d="M45 10 L80 75 L10 75 Z" fill="#46c"/></svg></button>
 <script>const c = document.querySelector('canvas').getContext('2d');
 c.fillStyle = '#fff'; c.fillRect(0, 0, 240, 120); c.fillStyle = '#000'; c.font = 'bold 44px Arial, sans-serif'; c.textAlign = 'center'; c.fillText('Buy now', 120, 75);</script>`),
-  // A button with a name and a picture in it. On Linux the picture is listed by itself.
+  // Two buttons with a name and a picture in them; the right one is filled by it. On Linux the picture is listed by itself.
   '/icon': PAGE('Posters', `<h1>Posters</h1><p>Three posters of the sea.</p>
-<button aria-label="Buy now" data-name="buy" style="position:fixed;top:38vh;left:37vw;width:26vw;height:46vh"><svg role="img" width="120" height="120" viewBox="0 0 90 90"><circle cx="45" cy="45" r="36" fill="#2a7"/></svg></button>`),
+<button aria-label="Buy now" data-name="buy" style="position:fixed;top:38vh;left:12vw;width:30vw;height:46vh"><svg role="img" width="120" height="120" viewBox="0 0 90 90"><circle cx="45" cy="45" r="36" fill="#2a7"/></svg></button>
+<button aria-label="Buy now" data-name="filled" style="position:fixed;top:38vh;left:56vw;padding:0;border:0;background:none"><svg role="img" style="display:block" width="260" height="260" viewBox="0 0 90 90"><rect width="90" height="90" fill="#46c"/></svg></button>`),
   // As real shops do it: the list comes from the server and is drawn anew whenever that sends a new one.
   '/redrawn': PAGE('Garden shop', `<h1>Garden shop</h1><p>Everything for the garden.</p><div id="list" style="margin-top:60px"></div>
 <script>let now = -1;
