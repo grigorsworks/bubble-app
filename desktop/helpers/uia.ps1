@@ -407,6 +407,17 @@ public static class Hands {
         return p;
     }
 
+    // Whether a person can type in this text: true, false, or null when the text doesn't know.
+    static bool? Writable(System.Windows.Automation.Text.TextPatternRange range) {
+        try {
+            object locked = range.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+            if (locked is bool) return !(bool)locked;
+            // Partly locked, such as a page with a form in it: no.
+            if (locked == TextPattern.MixedAttributeValue) return false;
+        } catch (Exception) { }
+        return null;
+    }
+
     static Hashtable Record(AutomationElement e) {
         var c = e.Cached;
         string role = Role(c.ControlType);
@@ -427,14 +438,28 @@ public static class Hands {
         if (c.IsPassword || (role != "Edit" && role != "ComboBox" && role != "Document")) return rec;
         try {
             object p;
+            bool editable = false, asked = false;
+            string text = "";
             if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) {
                 var v = ((ValuePattern)p).Current;
-                bool editable = !v.IsReadOnly;
+                editable = !v.IsReadOnly;
+                asked = true;
                 rec["editable"] = editable;
-                if (role != "Document" || editable) rec["value"] = Short(v.Value);
-            } else if (role == "Document" && (c.ClassName ?? "").StartsWith("RichEdit") && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) {
-                rec["value"] = Short(((TextPattern)p).DocumentRange.GetText(300));
+                if (role != "Document" || editable) text = v.Value ?? "";
             }
+            // Large text areas, such as Notepad's, often have no value, only a text.
+            if (role != "ComboBox" && text.Length == 0 && (!asked || (editable && role == "Document"))
+                && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) {
+                var range = ((TextPattern)p).DocumentRange;
+                // Windows' own text boxes, "Edit", "RichEdit20W" and the like, are read in any case, as their small ones are.
+                bool box = (c.ClassName ?? "").IndexOf("edit", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool? free = asked ? editable : Writable(range);
+                if (free == null && box) free = true;
+                if (free != null) rec["editable"] = free.Value;
+                // Else only what a person can type in: a page or a document to read never pours in.
+                if (free == true || box) text = range.GetText(300);
+            }
+            rec["value"] = Short(text);
         } catch (Exception) { }
         return rec;
     }
