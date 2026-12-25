@@ -23,6 +23,8 @@ let exe = built, app = null, page = null, fake = null, pictures = 0;
 const others = [];
 const timings = [];
 let browserUsed = 'none was started';
+let seen = ''; // the newest screen text the pretend AI was given in this step
+const details = []; // for the failed steps
 let round = 0; // goes up when a step is given up, so what it left running stops too
 
 // ---------- the computer ----------
@@ -113,6 +115,16 @@ const ui = {
   stopButton: () => page.run(`(() => { const b = document.querySelector('[aria-label="Stop"]:not([hidden])'); b?.click(); return !!b; })()`),
 };
 
+/** No question and no task running, for two looks in a row. */
+async function idle(ms = 20000) {
+  let calm = 0;
+  await until('Bubble to be idle', async () => {
+    const busy = await ui.question() || await page.run(`!!document.querySelector('[aria-label="Stop"]:not([hidden])')`);
+    calm = busy ? 0 : calm + 1;
+    return calm >= 2;
+  }, ms);
+}
+
 /** Runs until the script is used up, answering questions with `answer`. Returns the questions seen. */
 async function follow(answer, ms = 60000) {
   const seen = [];
@@ -141,14 +153,23 @@ function step(name, fn, ms = 120000) {
       try { page.socket.close(); await startApp(); } catch (e) { console.log(`could not start again: ${e.message}`); }
     }
     try {
+      seen = '';
       const note = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`took more than ${ms / 1000} s`)), ms); })]);
       rows.push([name, 'yes', note || '']);
     } catch (e) {
-      rows.push([name, 'NO', gone() ? `${e.message} (the app had ended: ${app.exitCode ?? app.signalCode})` : e.message]);
+      const why = gone() ? `${e.message} (the app had ended: ${app.exitCode ?? app.signalCode})` : e.message;
+      let ahead = '';
+      try { ahead = front(); } catch {}
+      // Only made-up pages and files are on these computers, so all of it may go into the log.
+      console.log(`--- ${name}\nin front: ${ahead || 'nothing'}\nthe screen text Bubble got last in this step:\n${seen || '(none)'}\n---`);
+      rows.push([name, 'NO', `${why} [in front: ${ahead || 'nothing'}]`]);
+      if (seen) details.push([name, seen]);
       // Leave no question or task behind for the next step.
       if (fake) fake.script.length = 0;
       try { await ui.stop(); } catch {}
     } finally { clearTimeout(timer); round++; }
+    // An old task still running would take the next step's scripted reply.
+    if (page && !gone()) try { await idle(10000); } catch (e) { console.log(`after ${name}: ${e.message}`); }
     picture(name);
     console.log(rows.at(-1).join(' | '));
   })();
@@ -235,6 +256,12 @@ const requestsSince = (n) => fake.requests.slice(n);
 
 async function main() {
   fake = await start();
+  const push = fake.requests.push.bind(fake.requests);
+  fake.requests.push = (r) => {
+    const last = r.messages.at(-1);
+    if (last?.role === 'tool' && /^\d+ \w/m.test(textOf(last.content))) seen = textOf(last.content);
+    return push(r);
+  };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'bubble-ci-'));
 
   await step('Install', async () => {
@@ -347,12 +374,22 @@ async function main() {
     others.push(child);
     return child;
   };
+  // A person clicks the window they mean: an empty spot in the test browser's page.
+  async function browserInFront() {
+    await page.run(`window.bubble.close()`);
+    await sleep(800);
+    await mouse(700, 550);
+    const now = front();
+    must(/msedge|chrome/.test(now), `the wrong window is in front: “${now || 'nothing'}”, not the test's browser`);
+  }
+  end(firstEditor); // done with it, and it must not lie over the browser; a second Mousepad would also only hand its file to the first
   let shop = browser(`${fake.url}/shop`);
   await sleep(8000);
   if (WIN) {
     let readable = false;
     await step('Edge can be read without the accessibility switch', async () => {
       let got = '';
+      await browserInFront();
       fake.script = [() => ({ calls: [['read_screen', {}]] }), (m) => { got = lastResult(m); return { text: 'Read.' }; }];
       await ui.say('Read the shop page.');
       await follow(() => 'No');
@@ -373,6 +410,7 @@ async function main() {
     await ui.set('allowAll', allowAll);
     const before = bought().length;
     let result = '', found = null;
+    await browserInFront();
     fake.script = [
       () => ({ calls: [['read_screen', {}]] }),
       (m) => { found = element(m, 'button', name); if (!found) fake.script.length = 0; return found ? { calls: [['click', { element: found }]] } : { text: 'No such button.' }; },
@@ -447,9 +485,6 @@ async function main() {
   await sleep(2000);
   await sleep(2000);
 
-  end(firstEditor); // a second Mousepad would only hand its file to the first
-  await sleep(2000);
-
   // How long one reading of the screen takes, through the app's own helpers. A measurement only.
   for (const [size, open] of [['small', () => launch(WIN ? 'notepad.exe' : 'mousepad', [notes], 'editor')], ['big', () => browser(`${fake.url}/big`)]]) {
     const child = open();
@@ -466,6 +501,7 @@ async function main() {
     await ui.set('allowAll', true);
     const before = fake.log.length;
     let result = '', found = null;
+    await browserInFront();
     fake.script = [
       () => ({ calls: [['read_screen', {}]] }),
       (m) => { found = element(m, 'password field', 'Password'); return found ? { calls: [['type_text', { element: found, text: 'not-a-real-password' }]] } : { text: 'No field.' }; },
@@ -482,6 +518,7 @@ async function main() {
   await step('Stop in the middle', async () => {
     const before = fake.log.length, sent = fake.requests.length;
     let found = null;
+    await browserInFront();
     fake.script = [
       () => ({ calls: [['read_screen', {}]] }),
       (m) => { found = element(m, 'field', 'Name'); return { calls: [['wait', { seconds: 15 }], ['type_text', { element: found, text: 'AFTER-STOP' }]] }; },
@@ -530,7 +567,7 @@ async function main() {
     await until('the question', () => ui.question(), 45000);
     picture('question-under-the-pill');
     await kept();
-    if (WIN) await ui.answer('No');
+    if (WIN) { await ui.answer('No'); await idle(); }
     else {
       const at = await page.run(`(() => { const b = [...document.querySelectorAll('#ask-box button')].find((x) => x.textContent === 'No'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: window.screenX + r.x + r.width / 2, y: window.screenY + r.y + r.height / 2 }; })()`);
       must(at, 'no “No” button under the pill');
@@ -589,8 +626,11 @@ async function main() {
     execFileSync(path.join(folder, 'Uninstall Bubble.exe'), ['/S'], { timeout: 100000 });
     await until('the program folder to go', () => !fs.existsSync(exe), 60000);
     const menu = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Bubble.lnk');
-    const left = [fs.existsSync(folder) && 'program folder', fs.existsSync(menu) && 'Start menu entry', fs.existsSync(data) && '%APPDATA%\\Bubble (chats and settings)'].filter(Boolean);
-    return `left behind: ${left.join(', ') || 'nothing found'}`;
+    // It deletes the program first and the menu entry after that, in the background.
+    await until('the menu entry and the folder to go', () => !fs.existsSync(menu) && !fs.existsSync(folder), 30000).catch(() => {});
+    const left = [fs.existsSync(folder) && 'program folder', fs.existsSync(menu) && 'Start menu entry'].filter(Boolean);
+    must(!left.length, `still there after the uninstall: ${left.join(', ')}`);
+    return `program and Start menu entry are gone; left behind: ${fs.existsSync(data) ? '%APPDATA%\\Bubble (chats and settings)' : 'nothing found'}`;
   }, 300000);
 
   // The AppImage, with the .deb and its profile gone.
@@ -652,7 +692,8 @@ function finish() {
     ...rows.map((r) => `| ${cell(r[0])} | ${r[1]} | ${cell(r[2])} |`), '',
     `Browser for the test pages: ${browserUsed}.`, '',
     '| Reading the screen 20 times | middle ms | fastest ms | slowest ms | things read |', '|---|---|---|---|---|',
-    ...timings.map(([size, t]) => (typeof t === 'string' ? `| ${size} window | ${cell(t)} | | | |` : `| ${size} window | ${t.middle} | ${t.fastest} | ${t.slowest} | ${t.things} |`)), ''].join('\n');
+    ...timings.map(([size, t]) => (typeof t === 'string' ? `| ${size} window | ${cell(t)} | | | |` : `| ${size} window | ${t.middle} | ${t.fastest} | ${t.slowest} | ${t.things} |`)), '',
+    ...details.map(([name, text]) => `<details><summary>Screen text Bubble got: ${name}</summary>\n\n~~~text\n${text.slice(0, 6000)}\n~~~\n</details>\n`)].join('\n');
   fs.writeFileSync(path.join(proof, 'results.md'), table);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, table + '\n');
   console.log(table);
