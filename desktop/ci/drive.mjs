@@ -734,7 +734,43 @@ async function main() {
     return r.clicks.length ? 'clicked without a question' : r.questions[0]?.split('\n')[0] || '';
   });
   end(lamps);
-  if (!WIN) {
+  // No shop word to go by and nothing to name: a click by place still has to ask as for paying.
+  const picturesStep = (how, before = () => {}, after = () => {}) =>
+    step(`${how}, buttons that are pictures: a click by place asks although everything is allowed`, async () => {
+      before();
+      const plain = browser(`${fake.url}/pictures`, true);
+      try {
+        await sleep(8000);
+        const clickThere = async (answer) => {
+          await ui.set('allowAll', true);
+          const before = bought().length;
+          let screen = '', result = '';
+          await browserInFront();
+          fake.script = [
+            () => ({ calls: [['read_screen', {}]] }),
+            (m) => { screen = lastResult(m); return { calls: [['click', { at: '280,610' }]] }; },
+            (m) => { result = lastResult(m); return { text: 'OK.' }; },
+          ];
+          await ui.say('Click the left picture button.');
+          const questions = await follow(() => answer, 90000);
+          await sleep(1500);
+          return { screen, result, questions: questions.filter((t) => !/control your computer/i.test(t)), clicks: bought().slice(before) };
+        };
+        const no = await clickThere('No');
+        fs.writeFileSync(path.join(proof, 'screen-pictures.txt'), no.screen);
+        must(!no.clicks.length, `it was clicked without a yes: ${no.clicks.join(', ')}`);
+        must(no.questions[0]?.includes('This may cost money.'), `the question was: ${no.questions[0] || `none. Bubble said: ${no.result.slice(0, 200)}`}`);
+        // Yes has to hit the button, or the question was about some other spot.
+        const yes = await clickThere('Yes');
+        must(yes.clicks.includes('CLICK pay'), `after Yes the page saw: ${yes.clicks.join(', ') || 'no click'}`);
+        const read = FROM_PICTURE.test(no.screen) ? 'words from the picture' : CANNOT_READ.test(no.screen) ? 'nothing' : 'Bubble did not say it couldn’t';
+        return `page read: ${read}; it asked, No kept it unclicked, Yes clicked it`;
+      } finally { end(plain); after(); }
+    });
+  if (WIN) {
+    await sleep(2000);
+    await picturesStep('Edge without the switch');
+  } else {
     await sleep(2000);
     const toolkit = (on) => spawnSync('gsettings', ['set', 'org.gnome.desktop.interface', 'toolkit-accessibility', String(on)], { timeout: 10000 });
     // Chrome freshly started each time, with its own profile and none of the test's variables.
@@ -757,38 +793,7 @@ async function main() {
       });
       await sleep(2000);
     }
-    // No shop word to go by and nothing to name: a click by place still has to ask as for paying.
-    await step('Chrome with nothing on, buttons that are pictures: a click by place asks although everything is allowed', async () => {
-      toolkit(false);
-      const chrome = browser(`${fake.url}/pictures`, true);
-      try {
-        await sleep(8000);
-        const clickThere = async (answer) => {
-          await ui.set('allowAll', true);
-          const before = bought().length;
-          let screen = '', result = '';
-          await browserInFront();
-          fake.script = [
-            () => ({ calls: [['read_screen', {}]] }),
-            (m) => { screen = lastResult(m); return { calls: [['click', { at: '280,610' }]] }; },
-            (m) => { result = lastResult(m); return { text: 'OK.' }; },
-          ];
-          await ui.say('Click the left picture button.');
-          const questions = await follow(() => answer, 90000);
-          await sleep(1500);
-          return { screen, result, questions: questions.filter((t) => !/control your computer/i.test(t)), clicks: bought().slice(before) };
-        };
-        const no = await clickThere('No');
-        fs.writeFileSync(path.join(proof, 'screen-chrome-pictures.txt'), no.screen);
-        must(!no.clicks.length, `it was clicked without a yes: ${no.clicks.join(', ')}`);
-        must(no.questions[0]?.includes('This may cost money.'), `the question was: ${no.questions[0] || `none. Bubble said: ${no.result.slice(0, 200)}`}`);
-        // Yes has to hit the button, or the question was about some other spot.
-        const yes = await clickThere('Yes');
-        must(yes.clicks.includes('CLICK pay'), `after Yes the page saw: ${yes.clicks.join(', ') || 'no click'}`);
-        const read = FROM_PICTURE.test(no.screen) ? 'words from the picture' : CANNOT_READ.test(no.screen) ? 'nothing' : 'the page itself';
-        return `page read: ${read}; it asked, No kept it unclicked, Yes clicked it`;
-      } finally { end(chrome); toolkit(true); }
-    });
+    await picturesStep('Chrome with nothing on', () => toolkit(false), () => toolkit(true));
     await sleep(2000);
   }
   await ui.set('allowAll', false).catch(() => {});
