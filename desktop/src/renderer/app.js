@@ -703,6 +703,8 @@ function permissionsPage() {
     ...(state.settings.cannot ? [state.settings.cannot] : []),
     ...(lacks.length ? ['Some packages are missing. Install these, then open Bubble again. Their names can differ a little on your system.', ...lacks] : state.settings.cannot ? [] : ['Everything Bubble needs is installed.']),
     'If Bubble can’t read the pages in your browser: close all windows of the browser, open the Terminal app, and start the browser from there with the line for it.',
+    'Chrome needs this line first, once. It switches on your desktop’s accessibility setting, so other programs can read windows too. With false at the end it is off again.',
+    'gsettings set org.gnome.desktop.interface toolkit-accessibility true',
     'Chrome: google-chrome --force-renderer-accessibility',
     'Firefox: GNOME_ACCESSIBILITY=1 firefox',
   ] : state.settings.platform === 'win32' ? [
