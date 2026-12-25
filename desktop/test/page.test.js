@@ -242,7 +242,10 @@ for (const [what, breakIt] of [
     assert.equal(page.doc.querySelectorAll('.question').length, 1);
     assert.match(page.errors.join('\n'), /TypeError: broken/);
     assert.match(page.run("past.join(' | ')"), /failed .*TypeError/);
-    await tick(650);
+    await tick(300);
+    YES(page).click();
+    assert.deepEqual(page.answers, [], 'a yes too soon after it came into sight');
+    await tick(350);
     YES(page).click();
     assert.deepEqual(page.answers, ['yes']);
     assert.equal(page.inSight, 0);
