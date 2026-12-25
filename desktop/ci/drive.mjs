@@ -30,6 +30,7 @@ const timings = [];
 let browserUsed = 'none was started';
 let seen = ''; // the newest screen text the pretend AI was given in this step
 const details = []; // for the failed steps
+const pages = new Map(); // test page -> what Bubble said about reading it
 let round = 0; // goes up when a step is given up, so what it left running stops too
 
 // ---------- the computer ----------
@@ -460,7 +461,11 @@ async function main() {
   const push = fake.requests.push.bind(fake.requests);
   fake.requests.push = (r) => {
     const last = r.messages.at(-1);
-    if (last?.role === 'tool' && /^\d+ \w/m.test(textOf(last.content))) seen = textOf(last.content);
+    if (last?.role === 'tool' && /^\d+ \w/m.test(textOf(last.content))) {
+      seen = textOf(last.content);
+      const test = seen.split('\n').slice(0, 3).join(' ').match(/Test shop checkout|Test sign in|Lamps|Gallery/)?.[0];
+      if (test) pages.set(test, (pages.get(test) || new Set()).add(CANNOT_READ.test(seen) ? '“can’t read the page”' : FROM_PICTURE.test(seen) ? '“from its picture”' : 'no such sentence'));
+    }
     return push(r);
   };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'bubble-ci-'));
@@ -1006,7 +1011,8 @@ function finish() {
   const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 300);
   const table = [`### ${WAYLAND ? `Wayland (${WAYLAND}), a measurement` : process.platform}: ${rows.filter((r) => r[1] === 'NO').length} of ${rows.length} steps failed`, '', '| Step | Passed | Note |', '|---|---|---|',
     ...rows.map((r) => `| ${cell(r[0])} | ${r[1]} | ${cell(r[2])} |`), '',
-    `Browser for the test pages: ${browserUsed}.`, '',
+    `Browser for the test pages: ${browserUsed}.`,
+    `What Bubble said about reading each page: ${[...pages].map(([name, said]) => `${name}: ${[...said].join(' and ')}`).join('; ') || 'no page was read'}.`, '',
     '| Reading the screen 20 times | middle ms | fastest ms | slowest ms | things read |', '|---|---|---|---|---|',
     ...timings.map(([size, t]) => (typeof t === 'string' ? `| ${size} window | ${cell(t)} | | | |` : `| ${size} window | ${t.middle} | ${t.fastest} | ${t.slowest} | ${t.things} |`)), '',
     ...details.map(([name, text]) => `<details><summary>Screen text Bubble got: ${name}</summary>\n\n~~~text\n${text.slice(0, 6000)}\n~~~\n</details>\n`)].join('\n');
