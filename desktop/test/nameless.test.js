@@ -500,6 +500,27 @@ async function meanwhile(t, c, change) {
 const twice = { 'by place': call('click', { at: '160,220' }), 'by number': call('click', { element: 2 }), 'by key': call('press_keys', { keys: 'enter' }), 'by typing': call('type_text', { text: 'a\n' }) };
 /** Ten other things that keep their identity, so that it can be relied on. */
 const ids = (t, on = true) => { t.s.elements[1].id = 'a1'; for (let i = 0; i < 10; i++) t.s.elements.push(el(10 + i, `Photo ${i}`, { x: 600, y: 500 + i * 40, h: 20, id: on ? `p${i}` : `p${i}-0` })); };
+test('of several keys only the first may pay, and the keyboard has to be where it was', async () => {
+  /** Tab moves on to the next one. */
+  const row = (labels, shopping = true) => {
+    const t = shop({}, {}, '');
+    t.s.elements = [el(1, shopping ? 'Checkout. Order total 49 EUR' : 'Three photos', { role: 'Text' }), ...labels.map((l, i) => el(i + 2, l, { focused: !i }))];
+    t.b.keys = async (k) => { t.log.push(`keys ${k}`); if (k === 'tab') { const at = t.s.elements.findIndex((e) => e.focused); t.s.elements[at].focused = false; t.s.elements[at + 1].focused = true; } };
+    return t;
+  };
+  const keys = (k) => call('press_keys', { keys: k }), swap = (label) => (s) => { s.elements[1].label = label; };
+  for (const [what, t, k, change, pressed, asks] of [
+    ['Enter alone still pays after its yes', row(['Buy now']), 'enter', () => {}, ['keys enter'], true],
+    ['Tab, Enter in a shop: nobody is asked about paying in vain', row(['Read more', 'Buy now']), 'tab enter', () => {}, ['keys tab'], false],
+    ['the same without a sign of a shop', row(['Read more', 'Buy now'], false), 'tab enter', () => {}, ['keys tab'], false],
+    ['from one “Buy now” to another', row(['Buy now', 'Buy now']), 'tab enter', () => {}, ['keys tab'], false],
+    ['Enter, Tab, Enter pays once', row(['Buy now', 'Buy now']), 'enter tab enter', () => {}, ['keys enter', 'keys tab'], true],
+    ['a question about a later key, and the keyboard is elsewhere by then', row(['Read more', 'Next'], false), 'tab enter', swap('Delete'), [], false],
+  ]) {
+    const { v, out } = await meanwhile(t, keys(k), change);
+    assert.strictEqual(!!v.pays, asks, `${what}: ${v.why}`); assert.deepStrictEqual(acts(t.log), pressed, `${what}: ${out.text}`);
+  }
+});
 test('a yes counts for what was there when the question was asked: another button there is refused', async () => {
   const cases = {
     'another one that couldn’t be read either': [{ how: () => { throw new Error('no picture'); } }, (s) => { s.elements[1].id = 'a2'; }],

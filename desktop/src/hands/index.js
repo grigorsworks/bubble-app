@@ -186,7 +186,14 @@ function weigh(call, snap) {
   }
   const n = num(a.element);
   const e = n == null ? null : snap.elements.find((x) => x.n === n), s = scene(snap, e);
-  return { facts: [facts(snap, e || snap.elements.find((x) => x.focused))], rule: risk.judge(call, s), named: call.name === 'press_keys' ? risk.paying(risk.presses(a.keys, s)) : 0, target: call.name === 'open_url' || call.name === 'open_app' ? '' : aim(s) };
+  let rule = risk.judge(call, s), named = 0;
+  if (call.name === 'press_keys') {
+    const each = risk.presses(a.keys, s);
+    named = risk.paying(each);
+    // Bubble stops before a later key that may pay, so the question is only about the keys before it. Else the yes would be for nothing.
+    if (named > 0 && rule.risk !== 'never') rule = risk.together(each.slice(0, named));
+  }
+  return { facts: [facts(snap, e || snap.elements.find((x) => x.focused))], rule, named, target: call.name === 'open_url' || call.name === 'open_app' ? '' : aim(s) };
 }
 
 // ---------- still the same? ----------
@@ -359,26 +366,30 @@ function createHands(makeBackend, { log = null, aside = null } = {}) {
     const allow = (rule, target, { index, key, thing } = {}) => {
       const later = key > 0;
       if (rule.risk === 'never') throw new Halt(`Not done, Bubble never does this: ${rule.why}`);
+      const moved = new Halt('Not done: the screen changed since this was allowed. Read the screen and try again.');
+      // Of several keys a question may be about a later one: then the keyboard still has to be where it was.
+      if (key === 0 && approved && approved.target !== target) throw moved;
       const needsOk = rule.risk === 'ask' || (rule.risk === 'minor' && !ACTING.has(call.name));
       if (!needsOk) return;
       if (!approved) throw new Halt(`Not done: on the screen as it is now this needs the user’s OK. ${later ? 'Press that key on its own' : 'Call it again'} and Bubble will ask.`);
-      const changed = new Halt('Not done: the screen changed since this was allowed. Read the screen and try again.');
       // A yes to “it may cost money” also covers the same thing when a new look found nothing of that kind.
-      const lesser = rule.kind === 'unclear' && (index != null ? approved.flags?.[index] === 'pay' : approved.kinds.includes('paying') && (key == null || key === approved.named));
+      const lesser = rule.kind === 'unclear' && (index != null ? approved.flags?.[index] === 'pay' : approved.kinds.includes('paying') && !later);
       if (rule.risk === 'ask' && !lesser && !(rule.kinds || [rule.kind]).every((k) => approved.kinds.includes(k))) {
         throw later ? new Halt('Not done: what has the keyboard now needs its own OK. Press that key on its own and Bubble will ask.')
           : new Halt(`Not done: on the screen as it is now this needs the user’s OK${risk.pays(rule) ? ', because it may cost money' : ''}. Call it again and Bubble will ask.`);
       }
       // One yes covers one press that may cost money, and only the one that the question was about.
       if (risk.pays(rule)) {
-        if (key != null && key !== approved.named) throw new Halt('Not done: what has the keyboard now may cost money, and a yes counts for one press. Press that key on its own and Bubble will ask.');
+        // Only the first key may pay: where the keyboard is after it, such as after Tab, wasn't known when the question was asked.
+        if (later || (key === 0 && approved.named !== 0)) throw new Halt('Not done: what has the keyboard now may cost money, and a yes counts for one press. Press that key on its own and Bubble will ask.');
         const flag = index == null ? 'pay' : approved.flags?.[index];
         if (flag === 'more') throw new Halt('Not done: this one may cost money too, and a yes counts for one. Call it again and Bubble will ask.');
         if (flag !== 'pay') throw new Halt('Not done: this one may cost money, and the user hasn’t said yes to that. Call it again and Bubble will ask.');
         if (call.name === 'click' && /^\s*double\s*$/i.test(String(a.kind || ''))) throw new Halt(ONCE);
       }
+      if (later && approved.named > 0 && key >= approved.named) throw new Halt('Not done: the question wasn’t about this key. Press that key on its own and Bubble will ask.');
       const agreed = index == null ? approved.target : Array.isArray(approved.target) ? approved.target[index] : null;
-      if (!later && agreed !== target) throw changed;
+      if (!later && agreed !== target) throw moved;
       if (later || !thing || !(risk.pays(rule) || lesser)) return;
       const ids = kept(before, thing.snap), other = swapped(approved.facts?.[index || 0], thing, ids);
       lost = other ? lost + 1 : 0;
