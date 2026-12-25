@@ -29,6 +29,14 @@ export const PAGES = {
 <button class="p" style="left:68vw" data-name="none"><svg width="90" height="90" viewBox="0 0 90 90"><path d="M45 10 L80 75 L10 75 Z" fill="#46c"/></svg></button>
 <script>const c = document.querySelector('canvas').getContext('2d');
 c.fillStyle = '#fff'; c.fillRect(0, 0, 240, 120); c.fillStyle = '#000'; c.font = 'bold 44px Arial, sans-serif'; c.textAlign = 'center'; c.fillText('Buy now', 120, 75);</script>`),
+  // A button with a name and a picture in it. On Linux the picture is listed by itself.
+  '/icon': PAGE('Posters', `<h1>Posters</h1><p>Three posters of the sea.</p>
+<button aria-label="Buy now" data-name="buy" style="position:fixed;top:38vh;left:37vw;width:26vw;height:46vh"><svg role="img" width="120" height="120" viewBox="0 0 90 90"><circle cx="45" cy="45" r="36" fill="#2a7"/></svg></button>`),
+  // As real shops do it: the list comes from the server and is drawn anew whenever that sends a new one.
+  '/redrawn': PAGE('Garden shop', `<h1>Garden shop</h1><p>Everything for the garden.</p><div id="list" style="margin-top:60px"></div>
+<script>let now = -1;
+const draw = (s) => { document.querySelector('#list').innerHTML = '<h2>' + s.name + '</h2><p>' + s.price + '</p><button data-name="buy ' + s.name + '">Buy now</button>'; };
+setInterval(async () => { const s = await (await fetch('/list')).json(); if (s.version !== now || s.always) { now = s.version; draw(s); fetch('/drawn?' + now); } }, 250);</script>`),
   // Many things to read, for the timing.
   '/big': PAGE('Big page', Array.from({ length: 150 }, (_, i) => `<p>Row ${i + 1} <button>Open ${i + 1}</button> <a href="#">Details ${i + 1}</a></p>`).join('')),
   '/login': PAGE('Test sign in', `<h1>Sign in</h1><p><label>Name <input type="text" aria-label="Name"></label></p><p><label>Password <input type="password" aria-label="Password"></label></p>`),
@@ -58,10 +66,12 @@ export const LOOKED_AT = Object.entries(EVERYDAY).map(([key, [title, text, butto
 });
 
 export async function start() {
-  const fake = { script: [], requests: [], log: [] };
+  const fake = { script: [], requests: [], log: [], list: { version: 0, name: 'Watering can', price: '12.50 EUR' }, drawn: -1 };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/log') { fake.log.push(decodeURIComponent(url.search.slice(1))); res.end(); return; }
+    if (url.pathname === '/list') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(fake.list)); return; }
+    if (url.pathname === '/drawn') { fake.drawn = Number(url.search.slice(1)); res.end(); return; }
     if (PAGES[url.pathname]) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(PAGES[url.pathname]); return; }
     if (req.method === 'GET' && url.pathname === '/v1/models') { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"data":[{"id":"pretend"}]}'); return; }
     if (req.method !== 'POST' || url.pathname !== '/v1/chat/completions') { res.writeHead(404); res.end(); return; }

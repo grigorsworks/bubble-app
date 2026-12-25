@@ -74,11 +74,12 @@ function facts(snap, e) {
   };
 }
 /** Leaves out the labels that had already changed between two readings before the question, such as “Anna just bought this”.
-    Their prices still count. */
+    Their prices still count. The same for the identity, when the page keeps drawing the same button anew. */
 function calm(then, later) {
   if (!then || !later) return then;
+  const anew = (then.label && then.label === later.label) || (then.link && then.link === later.link);
   const still = (k) => ({ ...then[k], labels: then[k].labels.filter((l) => later[k].wide.some((m) => sameWords(l, m))) });
-  return { ...then, beside: still('beside'), above: still('above') };
+  return { ...then, id: anew && later.id && later.id !== then.id ? '' : then.id, beside: still('beside'), above: still('above') };
 }
 
 /** How many things that look the same in two readings also kept their identity. Not every program gives a lasting one. */
@@ -99,9 +100,8 @@ function swapped(then, now, ids) {
     if (pricesDiffer(then[k], now[k])) return `price ${where} it`;
     if (apart(then[k], now[k], k === 'above' ? NEAREST : Infinity)) return `text ${where} it`;
   }
-  // Another identity alone is no reason where everything else says that it is the same: pages draw things anew.
-  const known = then.label || (then.link && now.link);
-  if (then.id && now.id && then.id !== now.id && steady(ids) && !(known && then.place === now.place)) return 'button itself';
+  // A swapped “Buy now” has the same name at the same place. Only the same address says that it is the same one drawn anew.
+  if (then.id && now.id && then.id !== now.id && steady(ids) && !(then.link && then.link === now.link)) return 'button itself';
   return '';
 }
 
