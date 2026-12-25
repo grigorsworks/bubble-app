@@ -3,17 +3,23 @@
 // place, or make another one out of the same thing, while the question is up.
 //
 // Only what is known both times and differs speaks against it: a page that answers too late must not lose a yes. Much on a
-// page changes all the time, such as a countdown or “3 people are looking”. So digits don't count, except in prices, and
-// something new or gone alone doesn't either: each side must have something that the other one lacks.
+// page changes all the time, such as a countdown or “3 people are looking”. So around the button digits don't count, and a
+// label that is only new or only gone doesn't either. Prices always count.
 
 const CODES = 'usd|eur|gbp|chf|jpy|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|ron|bgn|uah|rub|try|inr|cny|krw|brl|mxn|zł|kč|лв|руб|грн|kr';
-const PRICES = new RegExp(`(?:[€$£¥₽₴₹₩₺]|(?<!\\p{L})(?:${CODES})(?!\\p{L})\\.?)\\s?\\d[\\d.,’' ]*|\\d[\\d.,’' ]*(?:[€$£¥₽₴₹₩₺]|(?:${CODES})(?!\\p{L}))`, 'giu');
+const PRICES = new RegExp(`(?:[€$£¥₽₴₹₩₺]|(?<!\\p{L})(?:${CODES})(?!\\p{L})\\.?)\\s?\\d[\\d.,’']*|\\d[\\d.,’']*\\s?(?:[€$£¥₽₴₹₩₺]|(?:${CODES})(?!\\p{L}))`, 'giu');
+const SIGNS = { usd: '$', eur: '€', gbp: '£', jpy: '¥', inr: '₹', uah: '₴', rub: '₽', krw: '₩', try: '₺' };
+const CLOCK = /\d{1,2}:\d\d(:\d\d)?/g;
 
-/** The words without digits, and the prices as bare numbers. */
+/** The words without digits, the prices with their currency, and the other numbers, without clock times. */
 function plain(text) {
-  const t = String(text || '').normalize('NFKC').toLowerCase(), prices = [];
-  const rest = t.replace(PRICES, (p) => { prices.push(p.replace(/\D+(?=\d)/g, '.').replace(/[^\d.]/g, '').replace(/^\.|[.](0|00)$/g, '')); return ' '; });
-  return { words: rest.replace(/\d+/g, ' ').match(/\p{L}+/gu) || [], prices };
+  const prices = [], t = String(text || '').normalize('NFKC').toLowerCase().replace(/(\d)[ ](?=\d{3}(?!\d))/g, '$1');
+  const rest = t.replace(PRICES, (p) => {
+    const sum = p.match(/\d[\d.,’']*/)[0], sign = p.replace(sum, '').replace(/[\s.]/g, '');
+    prices.push((SIGNS[sign] || sign) + sum.replace(/[^\d]+$/, '').replace(/[.,]00?$/, '').replace(/[^\d]/g, '.'));
+    return ' ';
+  }).replace(CLOCK, ' ');
+  return { words: rest.replace(/\d+/g, ' ').match(/\p{L}+/gu) || [], prices, numbers: rest.match(/\d+/g) || [] };
 }
 /** One wrong letter in a longer word: read from a picture, it is easily misread. */
 function near(a, b) {
@@ -24,30 +30,55 @@ function near(a, b) {
   while (j < Math.min(a.length, b.length) - i && a.at(-1 - j) === b.at(-1 - j)) j++;
   return Math.max(a.length, b.length) - i - j <= 1;
 }
-const rivals = (a, b, same) => a.some((x) => !b.some((y) => same(x, y))) && b.some((y) => !a.some((x) => same(x, y)));
-const equal = (x, y) => x === y;
+const list = (a, b, same = (x, y) => x === y) => a.length === b.length && a.every((x, k) => same(x, b[k]));
+const rivals = (a, b) => a.some((x) => !b.includes(x)) && b.some((y) => !a.includes(y));
 
+/** The words on the button itself: here every word and number counts. */
 function sameText(a, b) {
   a = plain(a); b = plain(b);
-  if (a.prices.length && b.prices.length && rivals(a.prices, b.prices, equal)) return false;
-  if (a.words.length && b.words.length) return !rivals(a.words, b.words, near);
-  return a.words.length === b.words.length || (a.prices.length > 0 && b.prices.length > 0);
+  return list(a.words, b.words, near) && ['prices', 'numbers'].every((k) => !b[k].length || list(a[k], b[k]));
 }
+/** Two labels: the same words, whatever numbers they show. */
+const sameWords = (a, b) => list(plain(a).words, plain(b).words, near);
 
 // Names that only say how something looks right now.
 const LOOKS = /hover|focus|active|press(ed|ing)|puls|loading|anim|transition|visible|hidden|shown|open|clos|select|check(?!-?out)|disabl|enabl|sticky|scroll/i;
-const names = (code) => String(code || '').split(' | ').filter((x) => x && !LOOKS.test(x));
+/** Without what a page makes up anew each time: “css-1x9f-41”, “:r5:”, “button-17”. */
+const names = (code) => String(code || '').split(' | ').filter((x) => x && !LOOKS.test(x))
+  .map((x) => x.split(/[^\p{L}\d]+/u).filter((part) => part && !/\d/.test(part)).join('-')).filter(Boolean);
+
+const ABOVE = 300; // in pixels
+const NEAREST = 4;
+const EDGE = 20; // a page that shifts a little moves labels in and out
+
+/** The labels of a part of the page. `wide` also has those just outside of it. */
+const part = (inner, wide) => ({ labels: inner.filter((l) => plain(l).words.length), wide, prices: inner.flatMap((l) => plain(l).prices), widePrices: wide.flatMap((l) => plain(l).prices) });
+/** Both times something is there that the other time had not. Of many only the nearest few count: something new pushes them away. */
+const apart = (a, b, most) => [[a, b], [b, a]].every(([x, y]) => x.labels.slice(0, most).some((l) => !y.wide.some((m) => sameWords(l, m))));
+/** Any price that is new, gone or in another order. When there is no price at all any more, that says nothing. */
+const pricesDiffer = (a, b) => b.widePrices.length > 0 && (a.prices.some((p) => !b.widePrices.includes(p)) || b.prices.some((p) => !a.widePrices.includes(p))
+  || (a.prices.length === b.prices.length && !list(a.prices, b.prices)));
 
 const box = (e) => [e.x, e.y, e.w, e.h].join();
 /** What can be known about it, to compare later. */
 function facts(snap, e) {
   if (!snap || !e) return null;
-  const middle = (x) => x.y + x.h / 2;
+  const middle = (x) => x.y + x.h / 2, around = (x) => x.x <= e.x && x.y <= e.y && x.x + x.w >= e.x + e.w && x.y + x.h >= e.y + e.h;
+  const others = snap.elements.filter((x) => x !== e && !x.secret && !x.offscreen && x.label && x.w > 0 && x.h > 0);
   return {
     id: e.id || '', label: e.label || '', place: box(e), ...{ link: '', code: '', drawn: '', ...e.newest },
-    // The product and the price often stand on the same line.
-    beside: snap.elements.filter((x) => x !== e && !x.secret && !x.offscreen && x.label && x.h > 0 && middle(x) >= e.y && middle(x) < e.y + Math.max(e.h, 1)).map((x) => x.label),
+    // The product and the price stand on the same line, or above it as on most shop pages. The nearest first.
+    beside: part(...[0, EDGE].map((more) => others.filter((x) => middle(x) >= e.y - more && middle(x) < e.y + Math.max(e.h, 1) + more).sort((x, y) => x.x - y.x).map((x) => x.label))),
+    above: part(...[0, EDGE].map((more) => others.filter((x) => middle(x) < e.y + more && e.y - (x.y + x.h) <= ABOVE + more && x.x < e.x + e.w && x.x + x.w > e.x && !around(x))
+      .sort((x, y) => y.y + y.h - x.y - x.h).map((x) => x.label))),
   };
+}
+/** Leaves out the labels that had already changed between two readings before the question, such as “Anna just bought this”.
+    Their prices still count. */
+function calm(then, later) {
+  if (!then || !later) return then;
+  const still = (k) => ({ ...then[k], labels: then[k].labels.filter((l) => later[k].wide.some((m) => sameWords(l, m))) });
+  return { ...then, beside: still('beside'), above: still('above') };
 }
 
 /** How many things that look the same in two readings also kept their identity. Not every program gives a lasting one. */
@@ -62,13 +93,16 @@ const steady = (k) => k.all >= 3 && k.same >= k.all * 0.8;
 function swapped(then, now, ids) {
   if (!then || !now) return '';
   if (then.link && now.link && then.link !== now.link) return 'link';
-  if (then.code && now.code && rivals(names(then.code), names(now.code), equal)) return 'name in the page';
+  if (then.code && now.code && rivals(names(then.code), names(now.code))) return 'name in the page';
   if (then.drawn && now.drawn && !sameText(then.drawn, now.drawn)) return 'text on it';
-  if (rivals(then.beside, now.beside, sameText)) return 'text beside it';
+  for (const [k, where] of [['beside', 'beside'], ['above', 'above']]) {
+    if (pricesDiffer(then[k], now[k])) return `price ${where} it`;
+    if (apart(then[k], now[k], k === 'above' ? NEAREST : Infinity)) return `text ${where} it`;
+  }
   // Another identity alone is no reason where everything else says that it is the same: pages draw things anew.
   const known = then.label || (then.link && now.link);
   if (then.id && now.id && then.id !== now.id && steady(ids) && !(known && then.place === now.place)) return 'button itself';
   return '';
 }
 
-module.exports = { facts, swapped, kept, steady, sameText };
+module.exports = { facts, swapped, kept, steady, calm };

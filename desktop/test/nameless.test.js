@@ -531,8 +531,21 @@ test('a yes counts for what was there when the question was asked: another butto
     'a named one of another product': [{ how: '', name: 'Buy now', beside: 'Lamp 24.99 EUR' }, (s) => { s.elements[0].label = 'Phone 499 EUR'; }],
     'the same product for another price': [{ how: '', name: 'Buy now', beside: 'Lamp € 24.99' }, (s) => { s.elements[0].label = 'Lamp € 249.99'; }],
   };
-  for (const [what, [{ how, about = {}, name = '', beside }, change]] of Object.entries(cases)) for (const [way, c] of Object.entries(twice)) {
-    const make = () => { const t = shop({}, about, how); ids(t); Object.assign(t.s.elements[1], { label: name, focused: way.includes('key') || way.includes('typing') }); if (beside) Object.assign(t.s.elements[0], { label: beside, y: 210, x: 300 }); return t; };
+  Object.assign(cases, {
+    'Phone became Phone case': [{ how: '', name: 'Buy now', beside: 'Phone' }, (s) => { s.elements[0].label = 'Phone case'; }],
+    'Phone case became Phone': [{ how: '', name: 'Buy now', beside: 'Phone case' }, (s) => { s.elements[0].label = 'Phone'; }],
+    'more gems on the button': [{ how: 'Buy 100 gems' }, (s) => { s.drawn = 'Buy 1000 gems'; }],
+    'the lower price is gone': [{ how: '', name: 'Buy now', beside: 'Lamp $10 $5' }, (s) => { s.elements[0].label = 'Lamp $10'; }],
+    'a higher price is new': [{ how: '', name: 'Buy now', beside: 'Lamp $5' }, (s) => { s.elements[0].label = 'Lamp $5 then $99'; }],
+    'the first price at all': [{ how: '', name: 'Buy now', beside: 'Lamp' }, (s) => { s.elements[0].label = 'Lamp $5'; }],
+    'was and now': [{ how: '', name: 'Buy now', beside: 'Lamp, was $10 now $5' }, (s) => { s.elements[0].label = 'Lamp, was $5 now $10'; }],
+    'another currency': [{ how: '', name: 'Buy now', beside: 'Lamp $5' }, (s) => { s.elements[0].label = 'Lamp €5'; }],
+  });
+  const card = (title, price) => (s) => { s.elements.push(el(40, title, { role: 'Text', y: 130, h: 20 }), el(41, price, { role: 'Text', y: 160, h: 20 })); };
+  cases['a named one, with another product above it'] = [{ how: '', name: 'Buy now', card: card('Table lamp', '24.99 EUR') }, (s) => { s.elements.splice(-2); card('Phone', '499 EUR')(s); }];
+  cases['a named one, with another price above it'] = [{ how: '', name: 'Buy now', card: card('Table lamp', '24.99 EUR') }, (s) => { s.elements.splice(-2); card('Table lamp', '249.99 EUR')(s); }];
+  for (const [what, [{ how, about = {}, name = '', beside, card: put }, change]] of Object.entries(cases)) for (const [way, c] of Object.entries(twice)) {
+    const make = () => { const t = shop({}, about, how); ids(t); Object.assign(t.s.elements[1], { label: name, focused: way.includes('key') || way.includes('typing') }); if (beside) Object.assign(t.s.elements[0], { label: beside, y: 210, x: 300 }); put?.(t.s); return t; };
     const t = make(), { v, out } = await meanwhile(t, c, change);
     assert.strictEqual(v.pays, true, `${what}, ${way}: ${v.why}`);
     assert.ok(out.isError, `${what}, ${way}: pressed`); assert.deepStrictEqual(acts(t.log), [], `${what}, ${way}`);
@@ -549,15 +562,36 @@ test('what changes all the time costs no yes', async () => {
   const cases = {
     'a countdown beside it': ['Offer ends in 00:12', beside('Offer ends in 00:07')], 'people looking': ['3 people are looking at this', beside('17 people are looking at this')],
     'something new beside it': ['Lamp 24.99 EUR', (s) => { s.elements.push(el(30, 'In stock', { role: 'Text', x: 500, y: 210 })); }],
+    'something new above it, which pushes the rest up': ['Lamp', (s) => { for (const e of s.elements) if (e.n >= 50) e.y -= 14; s.elements.push(el(60, 'Only today', { role: 'Text', y: 186, h: 12 })); }],
+    'names the page makes up anew': ['Lamp', (s) => { s.about = { code: 'p | buy-phone | css-1x9f-42 | :r9: | button-18', whole: true }; }],
+    'a clock on the button': ['Lamp', (s) => { s.drawn = 'Buy phone 00:07'; }],
+    'the price can’t be read any more': ['Lamp 24.99 EUR', (s) => { s.elements[0].label = 'Lamp'; for (const e of s.elements) if (/EUR/.test(e.label)) e.label = 'Sale'; }],
+    'a countdown above it': ['Lamp', (s) => { s.elements.at(-1).label = 'Ends in 00:01'; }],
     'it moved a little': ['Lamp 24.99 EUR', (s) => { for (const e of s.elements) e.y += 6; }],
     'it couldn’t be looked at any more': ['Lamp', (s) => { s.drawn = () => { throw new Error('no picture'); }; s.about = () => { throw new Error('took too long'); }; }],
     'one letter was read wrong': ['Lamp', (s) => { s.drawn = 'Buy phome'; }], 'it glows': ['Lamp', (s) => { s.about = { code: 'p | buy-phone | is-pulsing', whole: true }; }],
   };
   for (const [what, [label, change]] of Object.entries(cases)) for (const name of ['', 'Buy now']) for (const [way, c] of Object.entries(twice)) {
-    const t = shop({}, { code: 'p | buy-phone' }, 'Buy phone'); ids(t);
+    const t = shop({}, { code: 'p | buy-phone | css-1x9f-41 | :r5: | button-17' }, what.includes('clock') ? 'Buy phone 00:12' : 'Buy phone'); ids(t);
     Object.assign(t.s.elements[0], { label, y: 210, x: 300 }); Object.assign(t.s.elements[1], { label: name, focused: way.includes('key') || way.includes('typing') });
+    for (const [i, l] of ['Table lamp', '24.99 EUR', 'With a warm light', 'Free delivery', 'Ends in 00:09'].entries()) t.s.elements.push(el(50 + i, l, { role: 'Text', y: 115 + i * 14, h: 12 }));
     const { v, out } = await meanwhile(t, c, change);
     assert.strictEqual(v.pays, true, `${what}, ${way}`); assert.ok(!out.isError, `${what}, “${name}”, ${way}: ${out.text}`); assert.strictEqual(acts(t.log).length, 1, `${what}, ${way}`);
+  }
+});
+test('a line of news beside or above the button costs no yes, but a price in it does', async () => {
+  const news = ['Anna just bought this', 'Peter looked at it', 'Free shipping', '30-day returns'];
+  for (const name of ['', 'Buy now']) for (const y of [210, 150]) for (const [last, ok] of [['Maria likes it', true], ['Maria paid $99', false]]) for (const [way, c] of Object.entries(twice)) {
+    const t = shop({}, {}, 'Buy lamp'); ids(t);
+    Object.assign(t.s.elements[0], { label: news[0], y, h: 20, x: y > 200 ? 300 : 100 }); Object.assign(t.s.elements[1], { label: name, focused: way.includes('key') || way.includes('typing') });
+    t.s.elements.push(el(30, 'Table lamp', { role: 'Text', y: 110, h: 20 }));
+    await t.h.screenText();
+    t.s.elements[0].label = news[1]; // it changes while the AI thinks
+    await t.h.prepare(c);
+    assert.strictEqual(t.h.judge(c).pays, true);
+    t.s.elements[0].label = ok ? news[2] : last; t.h.judge(c);
+    const out = await t.h.run(c);
+    assert.strictEqual(!out.isError, ok, `“${name}”, ${y}, ${way}: ${out.text}`); assert.strictEqual(acts(t.log).length, ok ? 1 : 0);
   }
 });
 test('an identity that changes at every reading loses no yes', async () => {
