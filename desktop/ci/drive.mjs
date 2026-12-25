@@ -387,10 +387,10 @@ async function waylandSteps(work) {
   });
   await step('What Bubble says at the start', async () => {
     await sleep(2000);
-    const lacks = await page.run(`window.bubble.lacks().then((s) => s.lacks)`);
+    const { lacks, cannot } = await page.run(`window.bubble.lacks()`);
     const shown = await ui.shown();
-    fs.writeFileSync(path.join(proof, 'start.txt'), `${shown}\n--- missing\n${JSON.stringify(lacks, null, 1)}`);
-    return `missing: ${[].concat(lacks || []).join(' ') || 'nothing'} | the window says: ${shown.replace(/\s+/g, ' ').slice(0, 200)}`;
+    fs.writeFileSync(path.join(proof, 'start.txt'), `${shown}\n--- missing\n${JSON.stringify(lacks, null, 1)}\n--- can’t\n${cannot}`);
+    return `it says: ${cannot || 'nothing'} | missing: ${[].concat(lacks || []).join(' ') || 'nothing'} | the window says: ${shown.replace(/\s+/g, ' ').slice(0, 200)}`;
   });
   await ui.set('provider', 'custom').catch(() => {});
   await ui.set('models', { custom: 'pretend' }).catch(() => {});
