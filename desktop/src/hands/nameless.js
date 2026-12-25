@@ -3,7 +3,8 @@
 // address behind it and the words drawn on it. The picture stays on this computer. What is found is judged in risk.js.
 //
 // A backend may give: about(n) -> {code, link}
-//   and drawnOn({x,y,w,h}, secrets) -> the words in the picture of that place, one line each.
+//   and drawnOn({x,y,w,h}, info) -> the words in the picture of that place, one line each. It may write into `info`:
+//   waited (ms in line), seen and sure (how many words). An error with noTool: this computer can't do it.
 
 const risk = require('./risk');
 
@@ -44,13 +45,20 @@ const paysIn = (part, snap) => (x) => risk.pointsToPaying({ kind: 'button', role
 
 const keyOf = (snap, e) => JSON.stringify([snap.windowId || snap.pid, e.role, e.label, e.hint || '', e.x, e.y, e.w, e.h]);
 
-function createClues({ now = Date.now, limit = LIMIT } = {}) {
-  const known = new Map(); // key -> {code, link, drawn, asked, looked, at}
+/** What a look brought: 'words' (it found some), 'nothing' (read, nothing there), or it was NOT READ: 'time', 'error', 'no tool',
+    or skipped: 'secret' (a password field is close by), 'size'. '' before any look. */
+const NOT_READ = ['time', 'error', 'no tool'];
+const failed = (error) => (error?.noTool ? 'no tool' : /took too long|timed? ?out|did not answer/i.test(error?.message || '') ? 'time' : 'error');
+
+/** `log` gets one entry for each look, or for why there was none: {part, how, when, ms, …}. Never any words.
+    `over` says whether Bubble's own window lies over a place. */
+function createClues({ now = Date.now, limit = LIMIT, log = null, over = () => false } = {}) {
+  const known = new Map(); // key -> {code, link, drawn, how: {code, drawn}, asked, looked, at}
 
   function entry(key) {
     let c = known.get(key);
     if (!c) {
-      c = { code: '', link: '', drawn: '', asked: -Infinity, looked: -Infinity, at: now() };
+      c = { code: '', link: '', drawn: '', how: { code: '', drawn: '' }, asked: -Infinity, looked: -Infinity, at: now() };
       known.set(key, c);
       if (known.size > 60) known.delete(known.keys().next().value);
     }
@@ -78,7 +86,7 @@ function createClues({ now = Date.now, limit = LIMIT } = {}) {
 
   /** Looks closer at one element of the newest reading. True when it took time, so the screen has to be read again.
       `done`: the keys looked at for this very press. Each is looked at once, however slow the screen is to read. */
-  async function study(b, snap, e, { same = null, done = new Set() } = {}) {
+  async function study(b, snap, e, { same = null, done = new Set(), when = '' } = {}) {
     if (!applies(snap, e)) return false;
     const key = keyOf(snap, e), c = entry(key);
     if (done.has(key)) return false;
@@ -90,26 +98,52 @@ function createClues({ now = Date.now, limit = LIMIT } = {}) {
     if (now() - c.asked > FRESH) c.code = c.link = '';
     if (now() - c.looked > FRESH) c.drawn = '';
     let took = false;
-    if (b.about && now() - c.asked > FRESH) {
+    const place = { x: e.x, y: e.y, w: e.w, h: e.h };
+    const tell = (part, how, more) => { try { log?.({ part, how, when, ...more }); } catch { /* the look goes on */ } };
+    if (b.about && now() - c.asked <= FRESH) tell('code', c.how.code, { ago: now() - c.asked });
+    else if (b.about) {
       took = true;
-      const said = await b.about(e.n).catch(() => null);
+      const from = now();
+      let why = '';
+      const said = await Promise.resolve().then(() => b.about(e.n)).catch((error) => { why = failed(error); return null; });
       c.asked = now();
+      const some = !!(said?.code || said?.link);
+      c.how.code = why || (some ? 'words' : said?.whole === false ? 'time' : 'nothing');
+      tell('code', c.how.code, { ms: c.asked - from, part_only: said?.whole === false });
       learn(c, snap, 'code', said?.code);
       learn(c, snap, 'link', said?.link);
     }
-    if (b.drawnOn && buttonSized(e, appOf(snap)) && !secretNear(snap, e) && now() - c.looked > FRESH) {
+    const skip = !b.drawnOn ? 'no tool' : !buttonSized(e, appOf(snap)) ? 'size' : secretNear(snap, e) ? 'secret' : '';
+    if (skip) tell('picture', c.how.drawn = skip, {});
+    else if (now() - c.looked <= FRESH) tell('picture', c.how.drawn, { ago: now() - c.looked });
+    else {
       took = true;
+      const from = now(), info = {}, own = !!over(place);
+      let late = false, how = 'time';
       // What comes too late for this press still counts for the next one.
-      const job = Promise.resolve().then(() => b.drawnOn({ x: e.x, y: e.y, w: e.w, h: e.h })).then((drawn) => learn(c, snap, 'drawn', drawn), () => {});
+      const job = Promise.resolve().then(() => b.drawnOn(place, info)).then((drawn) => {
+        learn(c, snap, 'drawn', drawn);
+        how = String(drawn || '').trim() ? 'words' : 'nothing';
+      }, (error) => { how = failed(error); }).then(() => {
+        if (!late) return;
+        c.how.drawn = how;
+        tell('picture', how, { ms: now() - from, late: true, own, ...info });
+      });
       let timer;
       await Promise.race([job, new Promise((r) => { timer = setTimeout(r, limit); })]);
       clearTimeout(timer);
+      late = how === 'time';
       c.looked = now();
+      c.how.drawn = how;
+      tell('picture', how, { ms: c.looked - from, own, ...info });
     }
     return took;
   }
 
-  return { mark, study, stale };
+  /** What the last look at it brought: {code, drawn}, see NOT_READ. */
+  const how = (snap, e) => ({ ...known.get(keyOf(snap, e))?.how });
+
+  return { mark, study, stale, how };
 }
 
-module.exports = { applies, buttonSized, secretNear, joined, createClues };
+module.exports = { NOT_READ, applies, buttonSized, secretNear, joined, createClues };

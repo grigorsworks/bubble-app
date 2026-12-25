@@ -20,7 +20,7 @@ function getWorker() {
   if (workerPromise) return workerPromise;
   const dir = dataDir();
   if (!fs.existsSync(path.join(dir, DATA))) {
-    return Promise.reject(new Error('The text reading data is missing from this copy of Bubble.'));
+    return Promise.reject(Object.assign(new Error('The text reading data is missing from this copy of Bubble.'), { noTool: true }));
   }
   const { createWorker } = require('tesseract.js');
   workerPromise = createWorker('eng', 1, {
@@ -68,9 +68,10 @@ async function recognize(png, rectangle) {
   return out;
 }
 
-// One picture at a time.
-function words(pngBuffer, rectangle) {
-  const job = queue.then(() => recognize(pngBuffer, rectangle));
+// One picture at a time. `info.waited`: how long this one stood in line.
+function words(pngBuffer, rectangle, info = {}) {
+  const from = Date.now();
+  const job = queue.then(() => { info.waited = Date.now() - from; return recognize(pngBuffer, rectangle); });
   queue = job.catch(() => {});
   return job;
 }

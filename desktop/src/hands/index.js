@@ -210,14 +210,14 @@ const beside = (snap, e) => snap.elements.filter((x) => x !== e && x.label && x.
 
 class Halt extends Error {}
 
-function createHands(makeBackend) {
+function createHands(makeBackend, { log = null } = {}) {
   let backend = null;
   let shown = null; // the reading whose numbers the AI knows
   let stops = 0;
   let trouble = ''; // why the last reading failed, in words for the user
   let queue = Promise.resolve();
   const judged = new Map(); // call id -> {args, risk, target, kinds, snap}
-  const clues = createClues(); // about things without a name
+  const clues = createClues({ log, over: (place) => liesOver(place) }); // about things without a name
 
   const be = () => (backend || (backend = makeBackend()));
 
@@ -253,7 +253,7 @@ function createHands(makeBackend) {
           if (over()) return;
           const far = (e) => Math.hypot(e.x - old.x, e.y - old.y);
           const e = snap.elements.filter((x) => like(x, old) && far(x) <= 40).sort((x, y) => far(x) - far(y))[0];
-          if (e) await clues.study(be(), snap, e, { same: { snap: before, e: old } });
+          if (e) await clues.study(be(), snap, e, { same: { snap: before, e: old }, when: 'before the question' });
         }
       } finally { signal?.removeEventListener('abort', onAbort); }
     }).catch(() => {}); // the look right before the press decides
@@ -364,7 +364,7 @@ function createHands(makeBackend) {
     const known = async (snap, find, exact) => {
       const done = new Set();
       let e = find(snap);
-      for (let i = 0; await clues.study(b, snap, e, { done }); i++) {
+      for (let i = 0; await clues.study(b, snap, e, { done, when: 'right before the press' }); i++) {
         if (i > 2) throw new Halt('Not done: the screen keeps changing. Read the screen again.');
         halted();
         snap = await fresh(exact);
@@ -692,21 +692,32 @@ function withWords(linux, read = () => require('./ocr.js')) {
     },
     async press(n) { return words.has(Number(n)) ? false : linux.press(n); },
     /** The words in the picture of one button. Only that part is read. */
-    async drawnOn(part) {
-      if (!last || !last.frame || !last.frame.w) return '';
+    async drawnOn(part, info = {}) {
+      if (!last || !last.frame || !last.frame.w) throw new Error('This window does not say where it is.');
       const box = { x: part.x - last.frame.x, y: part.y - last.frame.y, w: part.w, h: part.h };
       const secret = last.elements.some((e) => risk.element(e, { name: last.app, exe: last.exe }).secret);
       const got = await linux.capture(box, !secret);
       // Where the tool can't cut it out itself, only that part of the picture is read.
       const scale = got.whole ? got.png.readUInt32BE(16) / last.frame.w || 1 : 0;
-      const found = await read().words(got.png, scale ? { left: Math.max(0, Math.round(box.x * scale)), top: Math.max(0, Math.round(box.y * scale)), width: Math.round(box.w * scale), height: Math.round(box.h * scale) } : undefined);
-      return [...new Set(found.filter((w) => w.confidence >= 40).map((w) => w.line || w.text))].join('\n');
+      const found = await read().words(got.png, scale ? { left: Math.max(0, Math.round(box.x * scale)), top: Math.max(0, Math.round(box.y * scale)), width: Math.round(box.w * scale), height: Math.round(box.h * scale) } : undefined, info);
+      const sure = found.filter((w) => w.confidence >= 40);
+      Object.assign(info, { seen: found.length, sure: sure.length });
+      return [...new Set(sure.map((w) => w.line || w.text))].join('\n');
     },
   };
 }
 
 /** main.js sets this: it keeps Bubble's own window out of the mouse's way while `work` runs. */
 let makeWay = (work) => work();
+/** main.js sets this too: whether Bubble's own open window lies over a place on the screen. */
+let liesOver = () => false;
+/** Only for the test on GitHub's computers, which names a file for it: one line for each closer look. No words of a page. */
+const lookLog = process.env.BUBBLE_LOOK_LOG ? (l) => {
+  const was = l.ago === undefined ? '' : `not looked again, ${l.ago} ms after the last time: `;
+  const facts = [l.ms !== undefined && `${l.ms} ms`, l.waited !== undefined && `${l.waited} ms in line`, l.seen !== undefined && `${l.seen} words seen, ${l.sure} sure`,
+    l.late && 'came too late for the press', l.part_only && 'only a part of it', l.own && 'Bubble’s own window lay over it', l.when].filter(Boolean);
+  try { require('fs').appendFileSync(process.env.BUBBLE_LOOK_LOG, `LOOK ${l.part}: ${was}${l.how || 'none yet'} (${facts.join(', ')})\n`); } catch { /* it stays without */ }
+} : null;
 const outOfTheWay = (b) => ({ ...b, clickAt: (...a) => makeWay(() => b.clickAt(...a)), scroll: (...a) => makeWay(() => b.scroll(...a)) });
 
 /** What this computer lacks, in plain words. Only Linux needs anything. */
@@ -728,4 +739,4 @@ function platformBackend() {
   return fakeBackend();
 }
 
-module.exports = { ...createHands(platformBackend), createHands, fakeBackend, places, withWords, scene, ACTING, missing, limits, handBack, setMakeWay: (f) => { makeWay = f; } };
+module.exports = { ...createHands(platformBackend, { log: lookLog }), createHands, fakeBackend, places, withWords, scene, ACTING, missing, limits, handBack, setMakeWay: (f) => { makeWay = f; }, setLiesOver: (f) => { liesOver = f; } };

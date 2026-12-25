@@ -418,3 +418,7 @@ test('a window left waiting after it opened: the class goes, or it would go on s
   assert.ok(!page.doc.querySelector('#window').classList.contains('waiting'));
   assert.equal(page.run('hiddenParts().join()'), '');
 });
+test('a question under the pill never squeezes the logo or the pill', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'style.css'), 'utf8');
+  assert.match(css, /#logo, #pill \{ flex: none; \}/);
+});

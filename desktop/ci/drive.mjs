@@ -244,14 +244,23 @@ async function openings() {
     for (let i = 0; i < 240 && !(turned && turned.round > was && turned.round === round); i++) await new Promise((r) => setTimeout(r, 25));
     if (!(turned && turned.round > was)) return { missing: ['it never ended'], skipped: false };
     if (turned.open !== ${open}) return { missing: [], skipped: true }; // it folded or opened by itself meanwhile
-    const missing = [...turned.missing];
+    let missing = [...turned.missing], tall = null;
+    if (!${open}) {
+      // Under a question the real window grows a moment later. Whether the logo, the pill and No take a click is judged then.
+      const height = () => Math.round(document.querySelector('#logo').getBoundingClientRect().height);
+      tall = [height()];
+      await new Promise((r) => setTimeout(r, 500));
+      tall.push(height());
+      missing = [...new Set([...missing.filter((n) => !/can't be pressed/.test(n)), ...hiddenParts()])];
+    }
     // Asked here and not in the page, so that nobody loses the keyboard because of it.
     if (${open} && state.page === 'chat') { const box = document.querySelector('textarea[aria-label="Message"]'); box?.focus(); if (!box || document.activeElement !== box) missing.push('message box takes no keys'); }
-    return { ...turned, missing, skipped: false, busy: state.busy, ask: !!state.ask };
+    return { ...turned, missing, tall, skipped: false, busy: state.busy, ask: !!state.ask };
   })()`);
+  const range = (list) => (list.length ? `${Math.min(...list)} to ${Math.max(...list)} px` : 'not measured');
   const sixty = async () => {
     let bad = 0, rounds = 0, mended = 0, skipped = 0;
-    const names = {}, notes = [], measured = {};
+    const names = {}, notes = [], measured = {}, tall = [[], []];
     for (const kind of ['idle', 'working', 'question']) {
       let release = () => {};
       if (kind !== 'idle') {
@@ -268,6 +277,7 @@ async function openings() {
         rounds++;
         const held = (r) => kind === 'idle' || (kind === 'working' ? r.busy && !r.ask : r.ask);
         if (small.skipped || big.skipped || !held(small) || !held(big)) skipped++; else measured[kind]++;
+        small.tall?.forEach((h, k) => tall[k].push(h));
         const lost = [...small.missing.map((n) => `${n} when closed`), ...big.missing.map((n) => `${n} when open`)];
         for (const n of lost) names[n] = (names[n] || 0) + 1;
         if (lost.length) bad++;
@@ -280,7 +290,7 @@ async function openings() {
     }
     const which = Object.entries(names).map(([n, c]) => `${n} ${c}×`).join(', ');
     const counts = Object.entries(measured).map(([k, n]) => `${k} ${n} of 20`).join(', ');
-    return { bad, whole: !notes.length && Object.values(measured).every((n) => n >= 15), text: `${bad} of ${rounds}${which ? ` (${which})` : ''}${mended ? `, drawn again ${mended}×` : ''}${skipped ? `, ${skipped} rounds not counted as measured` : ''}${notes.length ? `, ${notes.join(', ')}` : ''}; measured: ${counts}` };
+    return { bad, whole: !notes.length && Object.values(measured).every((n) => n >= 15), text: `${bad} of ${rounds}${which ? ` (${which})` : ''}${mended ? `, drawn again ${mended}×` : ''}${skipped ? `, ${skipped} rounds not counted as measured` : ''}${notes.length ? `, ${notes.join(', ')}` : ''}; measured: ${counts}; the logo’s height right after closing ${range(tall[0])}, 500 ms later ${range(tall[1])}` };
   };
   const now = await sixty();
   console.log(`  INSIDE HIDDEN ${now.text}`);
@@ -437,14 +447,35 @@ function step(name, fn, ms = 120000) {
     await picture(name);
     // Written down in a step that passed too, where it is no failure yet.
     if (rows.at(-1)[1] === 'yes' && pageErrors.length > errorsBefore) console.log(`  errors in Bubble's page during “${name}”:\n${errorList(pageErrors.slice(errorsBefore))}`);
+    for (const l of newLooks()) console.log(`  ${l}`);
     console.log(rows.at(-1).join(' | '));
   })();
 }
 
+/** One line for each closer look at something without a name, which Bubble writes when this file is named to it. */
+const looks = path.join(proof, 'looks.log');
+let looksRead = 0;
+function newLooks() {
+  const all = fs.existsSync(looks) ? fs.readFileSync(looks, 'utf8').split('\n').filter(Boolean) : [];
+  const fresh = all.slice(looksRead);
+  looksRead = all.length;
+  return fresh;
+}
+/** How many looks brought what, for each part. */
+function lookSums() {
+  const sums = {};
+  for (const l of fs.existsSync(looks) ? fs.readFileSync(looks, 'utf8').split('\n').filter(Boolean) : []) {
+    const m = l.match(/^LOOK (\w+): (not looked again)?.*?(words|nothing|time|error|no tool|secret|size|none yet) \(/);
+    if (m) { const k = `${m[1]} ${m[2] ? 'not looked again, last time ' : ''}${m[3]}${/lay over it/.test(l) ? ' with Bubble’s window over it' : ''}`; sums[k] = (sums[k] || 0) + 1; }
+  }
+  return Object.entries(sums).map(([k, n]) => `${k} ${n}×`).join(', ') || 'none';
+}
+
 async function startApp() {
+  const env = { ...process.env, BUBBLE_LOOK_LOG: looks };
   app = SOURCE
-    ? launch(path.resolve('node_modules/.bin/electron'), ['.', `--remote-debugging-port=${PORT}`], 'app')
-    : launch(exe, [`--remote-debugging-port=${PORT}`], 'app');
+    ? launch(path.resolve('node_modules/.bin/electron'), ['.', `--remote-debugging-port=${PORT}`], 'app', env)
+    : launch(exe, [`--remote-debugging-port=${PORT}`], 'app', env);
   page = await connect();
   await until('the page to be ready', () => page.run(`document.readyState === 'complete' && !!document.querySelector('#logo') && !!window.bubble`));
   await sleep(1500);
@@ -1324,6 +1355,7 @@ function finish() {
   const table = [`### ${WAYLAND ? `Wayland (${WAYLAND}), a measurement` : process.platform}: ${rows.filter((r) => r[1] === 'NO').length} of ${rows.length} steps failed`, '', '| Step | Passed | Note |', '|---|---|---|',
     ...rows.map((r) => `| ${cell(r[0])} | ${r[1]} | ${cell(r[2])} |`), '',
     `Browser for the test pages: ${browserUsed}.`,
+    `Closer looks at things without a name: ${cell(lookSums())}.`,
     `Errors in Bubble's own page: ${pageErrors.length ? `${pageErrors.length}: ${pageErrors.slice(0, 20).map((e) => cell(`${e.at} ${e.text}`)).join('; ')}` : 'none'}.`,
     ...(slowPictures.length ? [`Pictures that took over 3 s (they fail nothing): ${slowPictures.join('; ')}.`] : []),
     `What Bubble said about reading each page: ${[...pages].map(([name, said]) => `${name}: ${[...said].join(' and ')}`).join('; ') || 'no page was read'}.`, '',

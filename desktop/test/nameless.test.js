@@ -294,3 +294,81 @@ print(json.dumps(out))
   assert.deepStrictEqual(JSON.parse(r.stdout), [
     { code: 'go7 | p | buy-now | bag | tight', link: '', whole: true }, { code: '', link: 'https://shop.example/pay', whole: true }, 'secret', { code: '', link: '', whole: false }]);
 });
+
+const CHROME = { app: 'Google Chrome', exe: 'chrome', pid: 1, windowId: '9' };
+const fails = (message, more) => async () => { throw Object.assign(new Error(message), more); };
+test('a look says what it brought: words, nothing there, or not read and why', async () => {
+  const password = el(3, 'Password', { role: 'Edit', secret: true, y: 260 });
+  const cases = {
+    words: [{ drawnOn: async () => 'Buy now' }], nothing: [{ drawnOn: async () => ' ' }], error: [{ drawnOn: fails('Something lies over that window') }],
+    time: [{ drawnOn: () => new Promise((r) => setTimeout(() => r('Buy now'), 80)) }], 'no tool': [{ drawnOn: fails('Install it', { noTool: true }) }],
+    secret: [{ drawnOn: async () => 'x' }, [password]], size: [{ drawnOn: async () => 'x' }, [], { w: 900 }],
+  };
+  for (const [how, [b, others = [], more = {}]] of Object.entries(cases)) {
+    const log = [], snap = { ...CHROME, elements: [el(2, '', more), ...others] }, clues = createClues({ limit: 20, log: (l) => log.push(l) });
+    await clues.study({ about: async () => ({ code: '' , whole: true }), ...b }, snap, snap.elements[0], { when: 'now' });
+    assert.deepStrictEqual(clues.how(snap, snap.elements[0]), { code: 'nothing', drawn: how }, how);
+    assert.deepStrictEqual(log.map((l) => [l.part, l.how, l.when]), [['code', 'nothing', 'now'], ['picture', how, 'now']], how);
+    if (how !== 'time') continue;
+    await new Promise((r) => setTimeout(r, 100)); // late, but still told
+    assert.deepStrictEqual([log.at(-1).how, log.at(-1).late, clues.how(snap, snap.elements[0]).drawn], ['words', true, 'words']);
+  }
+  for (const [how, about] of Object.entries({ words: async () => ({ code: 'icon7' }), nothing: async () => ({ code: '', link: '', whole: true }), time: async () => ({ code: '', whole: false }), error: fails('gone') })) {
+    const snap = { ...CHROME, elements: [el(2, '')] }, clues = createClues();
+    await clues.study({ about, drawnOn: async () => '' }, snap, snap.elements[0]);
+    assert.strictEqual(clues.how(snap, snap.elements[0]).code, how, how);
+  }
+});
+test('the log names no word of the page, says when nothing was looked at, and whether Bubble’s window lay over it', async () => {
+  let time = 0;
+  const log = [], snap = { ...CHROME, elements: [el(2, '')] }, clues = createClues({ now: () => time, log: (l) => log.push(l), over: () => true });
+  const b = { about: async () => ({ code: 'secret-club' }), drawnOn: async (_, info) => { Object.assign(info, { waited: 7, seen: 2, sure: 1 }); time += 30; return 'Members only'; } };
+  await clues.study(b, snap, snap.elements[0]);
+  time += 500;
+  await clues.study(b, snap, snap.elements[0]);
+  assert.doesNotMatch(JSON.stringify(log), /secret-club|Members/);
+  assert.deepStrictEqual(log[1], { part: 'picture', how: 'words', when: '', ms: 30, own: true, waited: 7, seen: 2, sure: 1 });
+  assert.deepStrictEqual(log[3], { part: 'picture', how: 'words', when: '', ago: 500 });
+});
+test('the reader says how long a picture stood in line', async () => {
+  const Module = require('node:module'), real = Module._load, ocr = path.join(__dirname, '..', 'src', 'hands', 'ocr.js');
+  Module._load = function (name, ...rest) {
+    return name === 'tesseract.js' ? { createWorker: async () => ({ recognize: () => new Promise((r) => setTimeout(() => r({ data: { blocks: [] } }), 60)), terminate: async () => {} }) } : real.call(this, name, ...rest);
+  };
+  try {
+    delete require.cache[ocr];
+    const { words } = require(ocr), first = {}, second = {};
+    await Promise.all([words(Buffer.alloc(1), undefined, first), words(Buffer.alloc(1), undefined, second)]);
+    assert.ok(first.waited < 40 && second.waited >= 50, `${first.waited}, ${second.waited}`);
+  } finally { Module._load = real; delete require.cache[ocr]; }
+});
+
+// These show the hole that is still open: they fail until “could not be read” is asked about.
+const NOT_YET = { todo: 'waits for the second pair of eyes on when to ask' };
+const press = call('click', { element: 2 });
+test('a look that is too slow twice is asked about as paying', NOT_YET, async () => {
+  const t = shop({}, {}, () => new Promise((r) => setTimeout(() => r('Hills'), 4300)));
+  assert.strictEqual((await go(t, press)).v.pays, true);
+});
+test('a look that fails twice is asked about as paying', NOT_YET, async () => {
+  assert.strictEqual((await go(shop({}, {}, fails('covered')), press)).v.pays, true);
+});
+test('a look that fails once and then works is judged by its words', NOT_YET, async () => {
+  for (const [words, pays] of [['Hills', false], ['Buy now', true]]) {
+    let n = 0;
+    const t = shop({}, {}, () => { if (!n++) throw new Error('covered'); return words; });
+    assert.strictEqual((await go(t, press)).v.pays, pays, words);
+    assert.strictEqual(n, 2, 'looked twice');
+  }
+});
+test('a first look with Bubble’s own window in the picture doesn’t stand for the look right before the press', NOT_YET, async () => {
+  let n = 0;
+  const t = shop({}, {}, () => (n++ ? 'Buy now' : ''));
+  const { run } = await go(t, press);
+  assert.ok((await run()).isError, 'pressed after the first look alone');
+});
+test('a look that reads nothing there is no question', async () => {
+  const { v, run } = await go(shop({}, {}, ''), press);
+  assert.strictEqual(v.pays, false);
+  assert.ok(!(await run()).isError);
+});

@@ -629,6 +629,8 @@ async function uncovered(win) {
   }
   return false;
 }
+/** This computer can't do it at all, however often it is tried. */
+const noTool = (message) => Object.assign(new Error(message), { noTool: true });
 const COVERED = 'Something lies over that window, so Bubble took no picture. Bring the window to the front with nothing over it, then ask again.';
 
 /** Only looks: no window is brought to the front for it, and no other window may be in the picture.
@@ -640,7 +642,7 @@ async function capture(part = null, mayWhole = true) {
   if (!lastSnapshot) await snapshot().catch(() => {});
   // The rules were checked for the window that was read, so no other one is looked at.
   if (win && lastSnapshot && lastSnapshot.windowId && lastSnapshot.windowId !== `x11:${win.id}`) throw new Error('Another window is in front now, so Bubble took no picture. Read the screen again.');
-  if (win && !(await uncovered(win))) throw new Error(onPath('xwininfo') ? COVERED : 'To look at a window, Bubble needs the package x11-utils.');
+  if (win && !(await uncovered(win))) throw onPath('xwininfo') ? new Error(COVERED) : noTool('To look at a window, Bubble needs the package x11-utils.');
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'bubble-'));
   const file = path.join(dir, 'window.png');
   // Some take whatever window is in front, so it has to be the right one.
@@ -670,7 +672,8 @@ async function capture(part = null, mayWhole = true) {
       }
       await fs.promises.rm(file, { force: true });
     }
-    throw new Error(isWayland()
+    const any = tools.some(([tool]) => onPath(tool)); // one that is there and failed is another matter
+    throw (any ? (m) => new Error(m) : noTool)(isWayland()
       ? 'Bubble cannot take a picture of the window. Install the package gnome-screenshot (GNOME) or spectacle (KDE).'
       : 'Bubble cannot take a picture of the window. Install the package imagemagick or scrot.');
   } finally {

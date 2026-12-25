@@ -1016,7 +1016,9 @@ function Invoke-Request($req) {
             if ($h -eq [IntPtr]::Zero -or $h -ne $script:window) { Stop-With 'not_front' 'Another window is in front now, so Bubble took no picture. Read the screen again.' }
             [Hands]::Reachable($h)
             if ([Hands]::GetForegroundWindow() -eq $h) { Test-Secret }
-            return @{ words = [string](Get-Drawn $h ([int]$req.x) ([int]$req.y) ([int]$req.w) ([int]$req.h)) }
+            $drawn = [string](Get-Drawn $h ([int]$req.x) ([int]$req.y) ([int]$req.w) ([int]$req.h))
+            Start-Reader
+            return @{ words = $drawn; reader = ($script:ocr -ne $null) }
         }
         'reveal' {
             Test-User

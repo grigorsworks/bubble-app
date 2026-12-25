@@ -132,7 +132,12 @@ module.exports = {
   openUrl: (url) => send('open_url', { url }),
   // About something without a name: its names in the page's code, the address behind it, and the words drawn on it.
   about: (n) => send('about', { n }),
-  drawnOn: async ({ x, y, w, h }) => (await send('drawn', { x, y, w, h })).words,
+  drawnOn: async ({ x, y, w, h }, info = {}) => {
+    const got = await send('drawn', { x, y, w, h });
+    if (got.reader === false) throw Object.assign(new Error('Windows has no text reading for these languages.'), { noTool: true });
+    info.seen = info.sure = got.words.split(/\s+/).filter(Boolean).length;
+    return got.words;
+  },
   capture: async () => Buffer.from((await send('capture')).png, 'base64'),
   mark: async () => (await send('mark')).idle,
   touched: async () => (await send('touched')).touched,

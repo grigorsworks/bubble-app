@@ -40,6 +40,7 @@ svg.icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-w
 #window.waiting { opacity: 0; clip-path: inset(50%); }
 #closed.moving { z-index: 2; }
 #closed.moving, #closed.moving * { pointer-events: none !important; }
+#logo, #pill { flex: none; } /* a question under them never squeezes them while the window still grows */
 #logo { width: 60px; height: 60px; position: relative; pointer-events: auto; cursor: pointer; transition: transform var(--fast) var(--ease); touch-action: none; border-radius: 10px; }
 #logo svg { position: absolute; left: -22px; top: -22px; pointer-events: none; overflow: visible; }
 #closed:hover #logo { transform: scale(1.06); }
