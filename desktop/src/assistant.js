@@ -66,7 +66,7 @@ const STOP_WORDS = new Set(['stop', 'stop it', 'stop that', 'stop now', 'please 
   'stop bubble', 'bubble stop', 'ok stop', 'okay stop', 'no stop', 'wait stop', 'stop everything', 'never mind', 'nevermind', 'forget it']);
 const YES = new Set(['yes', 'yes please', 'yeah', 'yep', 'ok', 'okay', 'yes do it', 'do it', 'go ahead', 'yes go ahead']);
 const NO = new Set(['no', 'nope', 'no thanks', 'no thank you', "don't", "don't do it", "no don't"]);
-const LIMITS = { rounds: 40, failuresInARow: 3, failures: 5, action: 60000, screen: 5000, windDown: 2000, silence: 120000, tooSoon: 350, settle: 250, retryWaits: [1000, 3000] };
+const LIMITS = { rounds: 40, failuresInARow: 3, failures: 5, action: 60000, screen: 5000, windDown: 2000, silence: 120000, stuck: 180000, beat: 5000, tooSoon: 350, settle: 250, retryWaits: [1000, 3000] };
 
 const plain = (t) => (t.length < 200 ? t.toLowerCase().replace(/’/g, "'").split(/[^\p{L}']+/u).filter(Boolean).join(' ') : '');
 const short = (t, n) => (t.length > n ? t.slice(0, n) + '…' : t);
@@ -74,6 +74,7 @@ const short = (t, n) => (t.length > n ? t.slice(0, n) + '…' : t);
 const unposed = (t) => t.replace(/\[(?=\s*bubble\s*:)/gi, '(');
 const fencedScreen = (t) => unposed(t).replace(/<\/screen/gi, '< /screen');
 
+const STUCK = 'Nothing moved for a while, so I stopped. Some of it may be done, so please check. Then say “go on”.';
 const LAST = '[Bubble: that\'s the limit for one request. Use no more tools. Tell the user briefly what is done and what isn\'t.]';
 
 class Stopped extends Error {}
@@ -108,7 +109,7 @@ class Assistant extends EventEmitter {
   /** Takes the user's words. Adds their message to the chat itself. */
   send(chatId, text) {
     text = String(text || '').trim();
-    if (!text || !this.store.get(chatId)) return null;
+    if (!text || !this.store.get(chatId)) { this.emit('busy', this.busy); return null; } // the window already shows Stop
     const command = plain(text);
     if (this.turn && STOP_WORDS.has(command)) { this.stop(); return null; }
     if (this.verdict && this.turn.chatId === chatId && (YES.has(command) || NO.has(command))) {
@@ -130,9 +131,21 @@ class Assistant extends EventEmitter {
       refused: new Set(), noControl: false, round: 0, broken: false, failuresInARow: 0, failures: 0, ran: 0, refusal: '',
     };
     this.turn = turn;
+    this._watch(turn);
     this.emit('busy', true);
     turn.task = this._run(turn, history);
     return message && message.id;
+  }
+
+  /** The last net: every part has its own limit, and this one ends a task when nothing at all moves. Never while a
+      question waits for the person. It counts beats, so a computer that slept hasn't used the time up. */
+  _watch(t) {
+    t.still = 0;
+    t.watch = setInterval(() => {
+      if (this.verdict) { t.still = 0; return; }
+      if ((t.still += this.limits.beat) >= this.limits.stuck) this._end(t, 'failed', STUCK);
+    }, this.limits.beat);
+    t.watch.unref?.();
   }
 
   stop() { if (this.turn) this._end(this.turn, 'stopped'); }
@@ -204,7 +217,7 @@ class Assistant extends EventEmitter {
     return result;
   }
 
-  _check(t) { if (t !== this.turn) throw new Stopped(); }
+  _check(t) { if (t !== this.turn) throw new Stopped(); t.still = 0; }
 
   /** The user's words with anything the AI missed, and the screen as it is now. */
   async _compose(t) {
@@ -248,7 +261,7 @@ class Assistant extends EventEmitter {
         const file = this.claude.findClaude();
         if (!file) throw new api.BrainError('Claude Code isn’t installed on this computer. Pick an API key in Settings instead.');
         answer = await this.claude.run({
-          file, model: String((settings.models || {}).cli || '').trim(), system, history, tools, signal: t.abort.signal, silence: this.limits.silence,
+          file, model: String((settings.models || {}).cli || '').trim(), system, history, tools, signal: t.abort.signal, silence: this.limits.silence, moved: () => { t.still = 0; },
           text: await this._compose(t),
           call: (id, name, args, round, last) => this._perform(t, { id, name, arguments: args }, round)
             .then(async (r) => (last && !last() ? r : { ...r, text: r.text + await this._after(t) + (t.last ? '\n' + LAST : '') }))
@@ -264,7 +277,7 @@ class Assistant extends EventEmitter {
         this._check(t);
         // A key pasted into the model field must not travel on as a model name.
         if (!model || (key && model.includes(key)) || /^(sk-|gsk_|xai-|AIza)/.test(model)) throw new api.BrainError('Choose a model in Settings.', 'model');
-        const talk = api.conversation({ conn, key, model, system, tools, history, silence: this.limits.silence, retryWaits: this.limits.retryWaits });
+        const talk = api.conversation({ conn, key, model, system, tools, history, silence: this.limits.silence, retryWaits: this.limits.retryWaits, moved: () => { t.still = 0; } });
         talk.addUser(await this._compose(t));
         for (let round = 1; ; round++) {
           const reply = await talk.turn(t.abort.signal);
@@ -424,6 +437,7 @@ class Assistant extends EventEmitter {
   _end(t, how, words = '') {
     if (t !== this.turn) return;
     this.turn = null;
+    clearInterval(t.watch);
     if (how !== 'finished') {
       t.abort.abort(new Stopped());
       try { this.hands.stopEverything(); } catch { /* nothing to stop */ }

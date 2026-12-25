@@ -82,7 +82,7 @@ function words(message) {
 const fenced = (t) => t.replace(/<\/earlier_conversation/gi, '< /earlier_conversation');
 
 /** Runs one request and resolves with the final words. `call(id, name, args, round)` runs one tool. */
-function run({ file, model, system, history, text, tools, call, signal, silence = 120000, startProcess = start }) {
+function run({ file, model, system, history, text, tools, call, signal, silence = 120000, moved = () => {}, startProcess = start }) {
   if (model && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,100}$/.test(model)) return Promise.reject(new BrainError("That model name doesn't look right."));
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -100,6 +100,7 @@ function run({ file, model, system, history, text, tools, call, signal, silence 
     };
     const stop = () => finish(signal.reason);
     const touch = () => {
+      moved();
       clearTimeout(timer);
       // While a step runs or waits for the user's answer, silence is expected.
       if (!waiting) timer = setTimeout(() => finish(new BrainError('The AI stopped answering.')), silence);

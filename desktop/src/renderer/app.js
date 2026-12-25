@@ -389,7 +389,12 @@ function renderOverlay() {
 
 async function loadChats() { state.chats = (await api.chats.list()) || []; }
 
-async function openChat(id) {
+// Making or fetching a chat waits for the disk. What is typed meanwhile belongs to the chat that is on its way.
+let moving = Promise.resolve();
+const openChat = (id) => (moving = toChat(id).catch(() => {}));
+const newChat = () => (moving = toNewChat().catch(() => {}));
+
+async function toChat(id) {
   const chat = await api.chats.get(id);
   if (!chat) return;
   state.chat = chat;
@@ -398,7 +403,7 @@ async function openChat(id) {
   showPage('chat');
 }
 
-async function newChat() {
+async function toNewChat() {
   // An empty chat is as good as a new one.
   const empty = state.chats.find((c) => !messagesOf(c).length && !(c.title || c.name));
   const chat = empty ? await api.chats.get(empty.id) : await api.chats.create();
@@ -472,6 +477,7 @@ async function send() {
 async function deliver(text, spoken) {
   Ear()?.hush?.();
   if (!spoken) state.drafts[draftKey()] = '';
+  await moving;
   if (!state.chat) state.chat = await api.chats.create();
   state.chat.messages ||= [];
   state.chat.messages.push({ fromUser: true, text, sent: Date.now(), local: true });
@@ -508,7 +514,7 @@ function renderTranscript(toBottom = false) {
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   const at = scroller.scrollTop;
   const mine = state.busy && state.busyChat === state.chat?.id;
-  if (!messages.length && !mine) {
+  if (!messages.length && !mine && !state.ask) { // a question is never hidden, whatever chat is open
     scroller.replaceChildren(welcome());
     return;
   }
@@ -1111,12 +1117,15 @@ api.on('busy', async (busy) => {
     state.ask = null;
     state.steps = state.steps.map((s) => (s.state === 'running' ? { ...s, state: 'stopped' } : s));
     state.busyChat = null;
+    renderPill(); // Stop goes at once, whatever the disk does
+    renderSend();
     // What the store kept is the truth.
-    await loadChats();
-    if (state.chat) {
-      const fresh = await api.chats.get(state.chat.id);
-      if (fresh && messagesOf(fresh).length >= messagesOf(state.chat).length) state.chat = fresh;
-    }
+    try {
+      await loadChats();
+      const fresh = state.chat && await api.chats.get(state.chat.id);
+      // Another chat may have been opened meanwhile.
+      if (fresh && fresh.id === state.chat?.id && messagesOf(fresh).length >= messagesOf(state.chat).length) state.chat = fresh;
+    } catch { /* what is shown stays */ }
     if (state.open) renderChats();
   }
   if (!busy && was && !state.open) {

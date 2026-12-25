@@ -1,0 +1,146 @@
+'use strict';
+// The window's own page, run without a window: a small stand-in for the parts of a browser it uses.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs'), path = require('path'), vm = require('vm');
+
+class Node {
+  constructor(tag, text) { Object.assign(this, { tagName: String(tag).toUpperCase(), text, kids: [], up: null, attrs: {}, on: {}, className: '', dataset: {}, scrollTop: 0, scrollHeight: 0, clientHeight: 0, value: '', disabled: false, offsetHeight: 0 });
+    this.style = { setProperty() {} };
+    const has = () => this.className.split(' ').filter(Boolean);
+    this.classList = { add: (...n) => { this.className = [...new Set([...has(), ...n])].join(' '); }, remove: (...n) => { this.className = has().filter((x) => !n.includes(x)).join(' '); },
+      contains: (n) => has().includes(n), toggle: (n, on) => (on ? this.classList.add(n) : this.classList.remove(n)) }; }
+  get hidden() { return 'hidden' in this.attrs; }
+  set hidden(on) { if (on) this.attrs.hidden = ''; else delete this.attrs.hidden; }
+  get id() { return this.attrs.id; }
+  get textContent() { return this.text ?? this.kids.map((k) => k.textContent).join(' '); }
+  set textContent(t) { this.replaceChildren(String(t)); }
+  set innerHTML(_) { this.replaceChildren(new Node('svg')); }
+  get firstChild() { return this.kids[0]; }
+  setAttribute(k, v) { if (k === 'class') this.className = v; else this.attrs[k] = String(v); }
+  append(...list) { for (const k of list) { const n = k instanceof Node ? k : new Node('#text', String(k)); if (n.up) n.up.kids = n.up.kids.filter((x) => x !== n); n.up = this; this.kids.push(n); } }
+  replaceChildren(...list) { for (const k of this.kids) k.up = null; this.kids = []; this.append(...list); }
+  addEventListener(name, f) { (this.on[name] ||= []).push(f); }
+  fire(name, more = {}) { for (const f of this.on[name] || []) f({ target: this, currentTarget: this, preventDefault() {}, stopPropagation() {}, ...more }); }
+  click() { this.fire('click'); }
+  focus() {} select() {} scrollIntoView() {} setPointerCapture() {}
+  getBoundingClientRect() { return { x: 0, y: 0, left: 0, bottom: 0, width: 100, height: 100 }; }
+  animate() { return { finished: Promise.resolve(), cancel() {} }; }
+  all() { return this.kids.flatMap((k) => [k, ...k.all()]); }
+  fits(part) { return part.trim().split(/(?=[.#[])/).every((p) => (p[0] === '.' ? this.classList.contains(p.slice(1)) : p[0] === '#' ? this.id === p.slice(1) : p[0] === '[' ? p.slice(1, -1).split('=')[0] in this.attrs : this.tagName === p.toUpperCase())); }
+  querySelectorAll(what) { return this.all().filter((n) => what.split(',').some((one) => { const parts = one.trim().split(/\s+/); if (!n.fits(parts.at(-1))) return false; let up = n.up; for (const p of parts.slice(0, -1).reverse()) { while (up && !up.fits(p)) up = up.up; if (!up) return false; up = up.up; } return true; })); }
+  querySelector(what) { return this.querySelectorAll(what)[0] || null; }
+}
+
+const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+
+/** The page with a pretend main program. `slow` holds the answers to a call until they are let go. */
+async function start() {
+  const doc = new Node('document'), root = new Node('html');
+  doc.append(root);
+  doc.documentElement = root;
+  for (const id of ['closed', 'logo', 'pill', 'word', 'pill-stop', 'pill-dots', 'ask-box', 'window']) {
+    const n = new Node('div'); n.setAttribute('id', id); doc.querySelector(['logo', 'pill', 'ask-box'].includes(id) ? '#closed' : ['word', 'pill-stop', 'pill-dots'].includes(id) ? '#pill' : 'html').append(n);
+  }
+  doc.querySelector('#pill-stop').hidden = doc.querySelector('#window').hidden = true;
+  doc.createElement = (tag) => new Node(tag);
+  doc.getElementById = (id) => doc.querySelector(`#${id}`);
+  const chats = [{ id: 'old', title: 'Old chat', updated: 1, messages: [{ id: 'm', fromUser: true, text: 'Earlier', sent: 1 }] }];
+  const copy = (v) => (v ? JSON.parse(JSON.stringify(v)) : null);
+  const events = {}, sent = [], answers = [], held = {};
+  const tell = (name, v) => events[name]?.(v);
+  const call = (name, work) => async (...a) => { const v = work(...a); if (held[name]) await held[name].wait; if (held[name]?.fails) throw new Error('no'); return v; };
+  const hold = (name, fails) => { let go; held[name] = { fails, wait: new Promise((r) => { go = r; }) }; if (fails) go(); return () => { go(); delete held[name]; }; };
+  const api = {
+    chats: { list: call('list', () => copy(chats)), get: call('get', (id) => copy(chats.find((c) => c.id === id))),
+      create: call('create', () => { const c = { id: `new${chats.length}`, title: 'New chat', updated: Date.now(), messages: [] }; chats.unshift(c); return copy(c); }) },
+    send: call('send', (id, text) => { sent.push([id, text]); chats.find((c) => c.id === id).messages.push({ id: `m${sent.length}`, fromUser: true, text, sent: Date.now() }); tell('busy', true); }),
+    stop: async () => {}, answer: (v) => answers.push(v), settings: { get: async () => ({ provider: 'custom', connection: 'api', models: {}, platform: 'linux' }) },
+    keys: { has: async () => true }, lacks: async () => ({ provider: 'custom', connection: 'api', models: {}, platform: 'linux' }), version: async () => '1', voice: null, timers: null,
+    size() {}, ready() {}, page() {}, open: () => tell('open', { open: true, round: 1, spot: { x: 0, y: 0, w: 10, h: 10, width: 100, height: 100 } }), close: () => tell('open', { open: false, round: 2, spot: { x: 0, y: 0, w: 10, h: 10, width: 100, height: 100 } }),
+    on: (name, f) => { events[name] = f; },
+  };
+  const Saturn = { mount() {}, move() {}, show() {}, hear() {}, glow: () => new Node('i'), svg: () => '' };
+  const box = vm.createContext({ document: doc, location: { search: '' }, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, performance: { now: () => performance.now() + 1000 }, console,
+    matchMedia: () => ({ matches: false }), requestAnimationFrame: (f) => setTimeout(f, 1), addEventListener() {}, removeEventListener() {}, innerWidth: 100, innerHeight: 100, Saturn, Logos: new Proxy({}, { get: () => '' }),
+    Motion: require('../src/renderer/motion'), navigator: {} });
+  box.window = box; box.bubble = api;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8'), box);
+  await tick();
+  const page = {
+    doc, sent, answers, tell, hold, chats,
+    question: () => doc.querySelector('.question')?.textContent || '',
+    stops: () => [...doc.querySelectorAll('[aria-label]')].some((n) => n.attrs['aria-label'] === 'Stop' && !n.hidden) || !doc.querySelector('#pill-stop').hidden,
+    type(text) { const t = doc.querySelector('textarea'); t.value = text; t.fire('input'); t.fire('keydown', { key: 'Enter' }); },
+    ask: () => tell('ask', { question: 'Press “Proceed”? This may cost money.', detail: '', kind: 'action', always: false }),
+  };
+  api.open();
+  await tick(60);
+  return page;
+}
+
+test('a request typed while “New chat” still waits for the disk goes to the new chat, and its question shows', async () => {
+  const page = await start();
+  const go = page.hold('create');
+  page.doc.querySelector('#new').click();
+  page.type('Click Proceed');
+  await tick();
+  go();
+  await tick(30);
+  assert.deepEqual(page.sent, [['new1', 'Click Proceed']]);
+  page.ask();
+  await tick(30);
+  assert.match(page.question(), /cost money/);
+});
+test('“New chat” while a question waits: it stays in sight and can be answered', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.ask();
+  page.doc.querySelector('#new').click();
+  await tick(30);
+  assert.match(page.question(), /cost money/);
+  page.doc.querySelectorAll('.question button')[0].click();
+  assert.deepEqual(page.answers, ['no']);
+});
+test('Stop goes when the work is over, also when the chats can’t be read again', async () => {
+  const page = await start();
+  page.type('Hello');
+  await tick(20);
+  assert.ok(page.stops());
+  const go = page.hold('list', true);
+  page.tell('busy', false);
+  await tick(20);
+  go();
+  assert.ok(!page.stops());
+});
+test('a late answer about the old chat doesn’t lead away from the new one', async () => {
+  const page = await start();
+  page.type('Hello');
+  await tick(20);
+  const go = page.hold('get');
+  page.tell('busy', false);
+  await tick();
+  page.doc.querySelector('#new').click();
+  await tick(20);
+  go();
+  await tick(20);
+  page.type('Next');
+  await tick(20);
+  assert.equal(page.sent.at(-1)[0], 'new1');
+});
+test('closing and opening while a question waits: it shows once each time', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  const count = () => page.doc.querySelectorAll('.question').length;
+  for (const [how, when] of [['close', 'before'], ['open', 'before'], ['close', 'during'], ['open', 'during']]) {
+    if (when === 'before') page.ask();
+    page.tell('open', { open: how === 'open', round: 3, spot: { x: 0, y: 0, w: 10, h: 10, width: 100, height: 100 } });
+    if (when === 'during') page.ask();
+    await tick(60);
+    // Closed, the stand-in's width never gets small, so the page waits its 400 ms.
+    if (how === 'close') await tick(500);
+    assert.equal(count(), 1, `${how}, asked ${when}`);
+  }
+});

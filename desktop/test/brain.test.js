@@ -451,6 +451,40 @@ async function main() {
     assert.strictEqual(sent.o.redirect, 'error');
   });
 
+  await test('a task that gets no further ends in plain words; not while a question waits, and without doing anything', async () => {
+    script = [{ calls: [['open_app', { name: 'Notes' }]] }, { text: 'Done.' }];
+    ran = [];
+    risks = { open_app: 'ask' };
+    const said = [];
+    // The hands hang for ever, and so would the step's own limit.
+    const dead = { ...hands, run: () => new Promise(() => {}) };
+    const a = new Assistant({ hands: dead, store, settings: { ...settings, alwaysControl: true }, limits: { settle: 0, tooSoon: 0, beat: 10, stuck: 100, action: 1e6 } });
+    a.on('error', (t) => said.push(t));
+    a.send(chat, 'open notes');
+    await until(() => a.verdict);
+    await wait(300);
+    assert(a.busy && a.verdict); // the person may think as long as they like
+    a.answer('yes');
+    await until(() => !a.busy);
+    risks = {};
+    assert.match(said[0], /Nothing moved for a while/);
+    assert.deepStrictEqual(ran, []);
+  });
+  await test('a slow AI that keeps writing is not stuck', async () => {
+    const claude = { findClaude: () => 'x', run: async ({ moved }) => { for (let i = 0; i < 30; i++) { await wait(10); moved(); } return 'Long answer.'; } };
+    const a = new Assistant({ hands, store, settings: { connection: 'cli', models: {} }, claude, limits: { settle: 0, beat: 10, stuck: 100 } });
+    a.send(chat, 'tell me a lot');
+    await until(() => !a.busy);
+    assert.strictEqual(last().text, 'Long answer.');
+  });
+  await test('a request for a chat that is gone leaves no Stop behind', async () => {
+    const a = new Assistant({ hands, store, settings });
+    const busy = [];
+    a.on('busy', (b) => busy.push(b));
+    a.send('not there', 'hello');
+    assert.deepStrictEqual(busy, [false]);
+  });
+
   await test('Claude Code route (with a fake claude): tool call, check, answer', async () => {
     const fake = path.join(dir, 'fake-claude.js');
     fs.writeFileSync(fake, `

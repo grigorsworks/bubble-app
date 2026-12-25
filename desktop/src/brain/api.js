@@ -244,7 +244,7 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 });
 
 /** One request's conversation: what was said before, then turns with tool results. */
-function conversation({ conn, key, model, system, tools, history, silence = 120000, retryWaits = [1000, 3000] }) {
+function conversation({ conn, key, model, system, tools, history, silence = 120000, retryWaits = [1000, 3000], moved = () => {} }) {
   const claude = conn.provider === 'anthropic';
   const messages = [];
   let effort = claude, room = 16000;
@@ -312,7 +312,7 @@ function conversation({ conn, key, model, system, tools, history, silence = 1200
   async function once(signal) {
     const quiet = new AbortController();
     let timer;
-    const touch = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), silence); };
+    const touch = () => { moved(); clearTimeout(timer); timer = setTimeout(() => quiet.abort(), silence); };
     const both = AbortSignal.any([signal, quiet.signal]);
     const head = { 'content-type': 'application/json', accept: 'text/event-stream', ...headers(conn, key) };
     touch();
