@@ -161,9 +161,9 @@ async function idle(ms = 20000) {
 async function waitingState() {
   const ai = `pretend AI done ${!!fake?.done}, replies left ${fake?.script.length}`;
   try {
-    const w = await page.run(`(() => ({ question: !!document.querySelector('.question'), big: !document.querySelector('#window').hidden, w: innerWidth, h: innerHeight, page: document.visibilityState,
+    const w = await page.run(`(() => ({ question: document.querySelector('.question')?.innerText || '', word: document.querySelector('#word')?.textContent || '', welcome: !!document.querySelector('.welcome'), big: !document.querySelector('#window').hidden, w: innerWidth, h: innerHeight, page: document.visibilityState,
       stop: [...document.querySelectorAll('[aria-label="Stop"]:not([hidden])')].map((b) => b.id === 'pill-stop' ? '#pill-stop' : 'the big window’s') }))()`);
-    return `${ai}, question ${w.question ? 'on screen' : 'none'}, Stop button ${w.stop.join(' and ') || 'none'}, big window ${w.big ? 'open' : 'hidden'}, ${w.w}x${w.h}, page ${w.page}`;
+    return `${ai}, question ${w.question ? `“${w.question.replace(/\s+/g, ' ').slice(0, 150)}”` : 'none'}, the pill says “${w.word}”, welcome page ${w.welcome ? 'shown' : 'not shown'}, Stop button ${w.stop.join(' and ') || 'none'}, big window ${w.big ? 'open' : 'hidden'}, ${w.w}x${w.h}, page ${w.page}`;
   } catch (e) { return `${ai}, the window did not answer (${e.message})`; }
 }
 
