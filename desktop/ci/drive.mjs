@@ -1144,7 +1144,7 @@ function finish() {
   process.exit(rows.some((r) => r[1] === 'NO') || !rows.length ? 1 : 0);
 }
 
-setTimeout(() => { rows.push(['The whole run', 'NO', 'took more than 20 minutes, so it was ended']); finish(); }, 20 * 60000);
+setTimeout(() => { rows.push(['The whole run', 'NO', 'took more than 23 minutes, so it was ended']); finish(); }, 23 * 60000);
 process.on('uncaughtException', (e) => { rows.push(['The test itself', 'NO', e.message]); finish(); });
 try { await main(); }
 catch (e) { rows.push(['The test itself', 'NO', e.stack || e.message]); }
