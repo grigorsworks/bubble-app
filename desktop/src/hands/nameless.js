@@ -86,6 +86,9 @@ function createClues({ now = Date.now, limit = LIMIT } = {}) {
     if (same) known.set(keyOf(same.snap, same.e), c); // the same thing in an older reading
     // It is asked about anyway, so there is nothing more to find out.
     if (['code', 'link', 'drawn'].some((part) => c[part] && paysIn(part, snap)(c[part]))) return false;
+    // Nothing known points to paying. What isn't fresh is gone now, whatever the new look brings: it may be about another button.
+    if (now() - c.asked > FRESH) c.code = c.link = '';
+    if (now() - c.looked > FRESH) c.drawn = '';
     let took = false;
     if (b.about && now() - c.asked > FRESH) {
       took = true;

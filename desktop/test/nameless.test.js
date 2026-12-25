@@ -121,6 +121,35 @@ test('an old look never speaks for a new button at the same place', async () => 
   assert.strictEqual((await go(t, call('click', { element: 2 }, 'd'))).v.pays, true);
 });
 
+test('a new look that brings nothing leaves nothing old behind', async () => {
+  const chrome = { app: 'Google Chrome', exe: 'chrome', pid: 1, windowId: '9' }, password = el(3, 'Password', { role: 'Edit', secret: true, y: 260 });
+  for (const [what, change] of Object.entries({
+    'too slow': (b) => { b.about = b.drawnOn = () => new Promise((r) => setTimeout(() => r({}), 200)); }, 'no picture': (b) => { b.drawnOn = async () => { throw new Error('covered'); }; },
+    'a password field beside it': (b, snap) => { snap.elements.push(password); },
+  })) {
+    let time = 0;
+    const clues = createClues({ now: () => time, limit: 20 }), snap = { ...chrome, elements: [el(2, '')] }, b = { about: async () => ({ code: 'next-button', link: 'https://a.example/next' }), drawnOn: async () => 'Next' };
+    await clues.study(b, snap, snap.elements[0]);
+    assert.strictEqual(clues.mark(snap).elements[0].drawn, 'Next');
+    time = 5000; b.about = async () => ({}); change(b, snap);
+    await clues.study(b, snap, snap.elements[0]);
+    const { code, link, drawn } = clues.mark(snap).elements[0];
+    assert.deepStrictEqual([code, link, drawn], ['', '', ''], what);
+  }
+});
+
+test('a picture that is read too slowly: a shop asks; elsewhere it goes through, which is the known limit', async () => {
+  const slow = async (texts) => {
+    const t = shop({ scroll: async () => {} }, { code: 'next-picture' }, 'Next');
+    t.s.elements.push(...texts.map((label, i) => el(5 + i, label, { role: 'Text' })));
+    assert.strictEqual((await go(t, call('click', { element: 2 }))).v.pays, false); // “Next picture” in a shop is no question
+    assert.ok(!(await t.h.run(call('scroll', { direction: 'down' }, 's'))).isError); // Bubble did something, so the page may be another one
+    t.s.about = {}; t.s.drawn = () => new Promise((r) => setTimeout(() => r('Buy now'), 4500));
+    return (await go(t, call('click', { element: 2 }, 'd'))).v.pays;
+  };
+  assert.deepStrictEqual(await Promise.all([slow(['$24.99', 'Add to cart']), slow(['Hills'])]), [true, false]);
+});
+
 test('a sign from an icon font that is scrolled into view is looked at too', async () => {
   const t = shop({}, { code: 'buy-now' });
   t.s.elements[1] = el(2, '\ue001', { y: 1500, offscreen: true });
