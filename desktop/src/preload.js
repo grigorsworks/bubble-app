@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('bubble', {
     list: invoke('chats:list'), get: invoke('chats:get'), create: invoke('chats:new'),
     remove: invoke('chats:delete'), rename: invoke('chats:rename'), pin: invoke('chats:pin'),
   },
-  send: invoke('send'), stop: invoke('stop'), answer: invoke('answer'),
+  send: invoke('send'), stop: invoke('stop'), answer: invoke('answer'), asked: invoke('asked'),
   settings: { get: invoke('settings:get'), set: invoke('settings:set') },
   keys: { save: invoke('keys:save'), has: invoke('keys:has'), remove: invoke('keys:remove') },
   models: invoke('models:list'), lacks: invoke('lacks'),

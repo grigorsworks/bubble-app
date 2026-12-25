@@ -367,6 +367,7 @@ function register() {
   handle('stop', () => { assistant.stop(); try { hands.stopEverything(); } catch {} });
   handle('answer', (value) => { if (['yes', 'no', 'always'].includes(value)) assistant.answer(value); });
 
+  handle('asked', () => assistant.verdict?.shown || null); // the page looks again, should a message have been lost
   handle('settings:get', shownSettings);
   handle('settings:set', (key, value) => {
     if (typeof key !== 'string' || !Object.hasOwn(checks, key) || !checks[key](value)) return shownSettings();

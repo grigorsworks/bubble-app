@@ -23,6 +23,10 @@ class Node {
   addEventListener(name, f) { (this.on[name] ||= []).push(f); }
   fire(name, more = {}) { for (const f of this.on[name] || []) f({ target: this, currentTarget: this, preventDefault() {}, stopPropagation() {}, ...more }); }
   click() { this.fire('click'); }
+  closest(what) { for (let n = this; n; n = n.up) if (n.tagName !== '#TEXT' && n.fits(what)) return n; return null; }
+  // Drawn: in the page and nothing around it hidden, as style.css says it.
+  getClientRects() { let n = this; for (; n.up; n = n.up) if (n.hidden) return []; return n.tagName === 'DOCUMENT' ? [{}] : []; }
+  get out() { for (let n = this; n; n = n.up) if (n.classList.contains('waiting') || (n.id === 'closed' && (n.classList.contains('away') || n.classList.contains('blank')))) return true; return false; }
   focus() {} select() {} scrollIntoView() {} setPointerCapture() {}
   getBoundingClientRect() { return { x: 0, y: 0, left: 0, bottom: 0, width: 100, height: 100 }; }
   animate() { return { finished: Promise.resolve(), cancel() {} }; }
@@ -35,7 +39,8 @@ class Node {
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
 /** The page with a pretend main program. `slow` holds the answers to a call until they are let go. */
-async function start() {
+async function start(waiting = null) {
+  let page = { waiting };
   const doc = new Node('document'), root = new Node('html');
   doc.append(root);
   doc.documentElement = root;
@@ -55,24 +60,25 @@ async function start() {
     chats: { list: call('list', () => copy(chats)), get: call('get', (id) => copy(chats.find((c) => c.id === id))),
       create: call('create', () => { const c = { id: `new${chats.length}`, title: 'New chat', updated: Date.now(), messages: [] }; chats.unshift(c); return copy(c); }) },
     send: call('send', (id, text) => { sent.push([id, text]); chats.find((c) => c.id === id).messages.push({ id: `m${sent.length}`, fromUser: true, text, sent: Date.now() }); tell('busy', true); }),
-    stop: async () => {}, answer: (v) => answers.push(v), settings: { get: async () => ({ provider: 'custom', connection: 'api', models: {}, platform: 'linux' }) },
+    stop: async () => {}, answer: (v) => { answers.push(v); page.waiting = null; }, asked: call('asked', () => page.waiting), settings: { get: async () => ({ provider: 'custom', connection: 'api', models: {}, platform: 'linux' }) },
     keys: { has: async () => true }, lacks: async () => ({ provider: 'custom', connection: 'api', models: {}, platform: 'linux' }), version: async () => '1', voice: null, timers: null,
     size() {}, ready() {}, page() {}, open: () => tell('open', { open: true, round: 1, spot: { x: 0, y: 0, w: 10, h: 10, width: 100, height: 100 } }), close: () => tell('open', { open: false, round: 2, spot: { x: 0, y: 0, w: 10, h: 10, width: 100, height: 100 } }),
     on: (name, f) => { events[name] = f; },
   };
   const Saturn = { mount() {}, move() {}, show() {}, hear() {}, glow: () => new Node('i'), svg: () => '' };
   const box = vm.createContext({ document: doc, location: { search: '' }, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, performance: { now: () => performance.now() + 1000 }, console,
-    matchMedia: () => ({ matches: false }), requestAnimationFrame: (f) => setTimeout(f, 1), addEventListener() {}, removeEventListener() {}, innerWidth: 100, innerHeight: 100, Saturn, Logos: new Proxy({}, { get: () => '' }),
+    matchMedia: () => ({ matches: false }), getComputedStyle: (n) => ({ visibility: n.out ? 'hidden' : 'visible' }), requestAnimationFrame: (f) => setTimeout(f, 1), addEventListener() {}, removeEventListener() {}, innerWidth: 100, innerHeight: 100, Saturn, Logos: new Proxy({}, { get: () => '' }),
     Motion: require('../src/renderer/motion'), navigator: {} });
   box.window = box; box.bubble = api;
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8'), box);
   await tick();
-  const page = {
+  page = {
+    run: (code) => vm.runInContext(code, box), waiting, get inSight() { return doc.querySelectorAll('.question').filter((n) => n.getClientRects().length && !n.out).length; },
     doc, sent, answers, tell, hold, chats,
     question: () => doc.querySelector('.question')?.textContent || '',
     stops: () => [...doc.querySelectorAll('[aria-label]')].some((n) => n.attrs['aria-label'] === 'Stop' && !n.hidden) || !doc.querySelector('#pill-stop').hidden,
     type(text) { const t = doc.querySelector('textarea'); t.value = text; t.fire('input'); t.fire('keydown', { key: 'Enter' }); },
-    ask: () => tell('ask', { question: 'Press “Proceed”? This may cost money.', detail: '', kind: 'action', always: false }),
+    ask: () => { page.waiting = { question: 'Press “Proceed”? This may cost money.', detail: '', kind: 'action', always: false }; tell('ask', copy(page.waiting)); },
   };
   api.open();
   await tick(60);
@@ -143,4 +149,74 @@ test('closing and opening while a question waits: it shows once each time', asyn
     if (how === 'close') await tick(500);
     assert.equal(count(), 1, `${how}, asked ${when}`);
   }
+});
+
+const YES = (page) => page.doc.querySelectorAll('.question button')[1];
+const ASK = { question: 'Press “Proceed”? This may cost money.', detail: '', kind: 'action', always: false };
+test('an opening that got stuck: the question comes into sight by itself, and a yes counts only from then', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.doc.querySelector('#window').classList.add('waiting');
+  page.run('turning = performance.now()'); // it began, and never ends
+  page.ask();
+  assert.equal(page.inSight, 0);
+  await tick(700);
+  YES(page).click();
+  assert.deepEqual(page.answers, [], 'a yes to a question nobody could see');
+  await tick(1000);
+  assert.equal(page.inSight, 1);
+  YES(page).click();
+  assert.deepEqual(page.answers, [], 'a yes right after it came into sight');
+  await tick(650);
+  YES(page).click();
+  assert.deepEqual(page.answers, ['yes']);
+});
+test('a second, invisible question box goes away', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.ask();
+  page.run("$('ask-box').append(question()); checkAsk()");
+  assert.equal(page.doc.querySelectorAll('.question').length, 1);
+  assert.equal(page.inSight, 1);
+});
+test('a waiting question shows in Settings, once, and can be answered there', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.ask();
+  page.doc.querySelector('#settings-row').click();
+  await tick(20);
+  assert.equal(page.run('state.page'), 'settings');
+  assert.equal(page.inSight, 1);
+  page.doc.querySelectorAll('.question button')[0].click();
+  assert.deepEqual(page.answers, ['no']);
+  assert.equal(page.inSight, 0);
+});
+test('a lost message: the page finds the open question when it loads and when it opens', async () => {
+  const loaded = await start({ ...ASK });
+  assert.equal(loaded.inSight, 1);
+  const page = await start();
+  page.waiting = { ...ASK };
+  const spot = { x: 0, y: 0, w: 10, h: 10, width: 100, height: 100 };
+  page.tell('open', { open: false, round: 3, spot });
+  await tick(560);
+  assert.equal(page.inSight, 0);
+  page.tell('open', { open: true, round: 4, spot });
+  await tick(60);
+  assert.equal(page.inSight, 1);
+});
+test('an old answer about the open question never brings back one that was answered', async () => {
+  const page = await start();
+  page.type('Click Proceed');
+  await tick(20);
+  page.ask();
+  page.waiting = { ...ASK };
+  const go = page.hold('asked');
+  page.run('askAgain()');
+  page.doc.querySelectorAll('.question button')[0].click();
+  go();
+  await tick(20);
+  assert.equal(page.inSight, 0);
 });

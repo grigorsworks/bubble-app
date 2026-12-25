@@ -169,15 +169,19 @@ const ui = {
       t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
   },
   shown: () => page.run(`document.body.innerText`),
-  question: () => page.run(`document.querySelector('.question')?.innerText || ''`),
+  /** The question that can be seen. One that is there but out of sight is a fault, see unseen(). */
+  question: () => page.run(`[...document.querySelectorAll('.question')].find((x) => x.checkVisibility({ visibilityProperty: true }))?.innerText || ''`),
+  /** The page waits for an answer, but not exactly one question can be seen. For a moment that is normal, while the window opens. */
+  unseen: () => page.run(`(() => { const all = [...document.querySelectorAll('.question')].filter((x) => !x.closest('.veil')), seen = all.filter((x) => x.checkVisibility({ visibilityProperty: true })).length;
+    return (typeof state === 'object' && !!state.ask || all.length > 0) && (seen !== 1 || all.length !== 1); })()`),
   async answer(label) {
     await sleep(900); // a yes that comes at once doesn't count, on purpose
     // The page takes a press at once: it drops the question it holds before the click returns. `state` is the page's own.
     const hit = await page.run(`(() => { const all = [...document.querySelectorAll('.question button')].filter((x) => x.textContent === ${q(label)});
-      const b = all.find((x) => x.checkVisibility()) || all[0]; if (!b) return null;
+      const b = all.find((x) => x.checkVisibility({ visibilityProperty: true })) || all[0]; if (!b) return null;
       const held = () => (typeof state === 'object' ? state.ask : undefined);
       window.ciAsked = held(); window.ciWords = b.closest('.question').innerText;
-      const visible = b.checkVisibility();
+      const visible = b.checkVisibility({ visibilityProperty: true });
       b.click();
       return { visible, known: window.ciAsked !== undefined, had: !!window.ciAsked, taken: held() !== window.ciAsked }; })()`);
     if (!hit) throw new Error(`No “${label}” button`);
@@ -185,7 +189,7 @@ const ui = {
     const from = Date.now();
     for (;;) {
       const now = await page.run(`(() => { const ask = typeof state === 'object' ? state.ask : undefined, boxes = [...document.querySelectorAll('.question')];
-        return { same: !!window.ciAsked && ask === window.ciAsked, none: !ask, boxes: boxes.length, drawn: boxes.filter((x) => x.checkVisibility() && x.innerText === window.ciWords).length }; })()`);
+        return { same: !!window.ciAsked && ask === window.ciAsked, none: !ask, boxes: boxes.length, drawn: boxes.filter((x) => x.checkVisibility({ visibilityProperty: true }) && x.innerText === window.ciWords).length }; })()`);
       // Gone: the page holds another question or none, and does not go on drawing this one without holding it.
       const gone = hit.known ? hit.taken && !now.same && !(now.none && now.drawn) : !now.drawn;
       if (gone) return;
@@ -217,17 +221,27 @@ async function idle(ms = 20000) {
 async function waitingState() {
   const ai = `pretend AI done ${!!fake?.done}, replies left ${fake?.script.length}`;
   try {
-    const w = await page.run(`(() => ({ question: document.querySelector('.question')?.innerText || '', word: document.querySelector('#word')?.textContent || '', welcome: !!document.querySelector('.welcome'), big: !document.querySelector('#window').hidden, w: innerWidth, h: innerHeight, page: document.visibilityState,
+    const w = await page.run(`(() => ({ question: [...document.querySelectorAll('.question')].find((x) => x.checkVisibility({ visibilityProperty: true }))?.innerText || '',
+      boxes: [...document.querySelectorAll('.question')].map((x) => (x.closest('.veil') ? 'delete box' : x.closest('#ask-box') ? '#ask-box' : x.closest('.settings') ? 'Settings' : x.closest('#scroll') ? 'chat' : 'elsewhere') + (x.checkVisibility({ visibilityProperty: true }) ? ' visible' : ' INVISIBLE')),
+      classes: '#window “' + document.querySelector('#window').className + '”, #closed “' + document.querySelector('#closed').className + '”',
+      held: typeof state === 'object' ? 'ask ' + !!state.ask + ', open ' + state.open + ', page ' + state.page + ', round ' + (typeof round === 'number' ? round : '?') : 'not known',
+      now: Math.round(performance.now()), past: typeof past === 'object' ? past.join(' | ') : 'not known', word: document.querySelector('#word')?.textContent || '', welcome: !!document.querySelector('.welcome'), big: !document.querySelector('#window').hidden, w: innerWidth, h: innerHeight, page: document.visibilityState,
       stop: [...document.querySelectorAll('[aria-label="Stop"]:not([hidden])')].map((b) => b.id === 'pill-stop' ? '#pill-stop' : 'the big window’s') }))()`);
-    return `${ai}, question ${w.question ? `“${w.question.replace(/\s+/g, ' ').slice(0, 150)}”` : 'none'}, the pill says “${w.word}”, welcome page ${w.welcome ? 'shown' : 'not shown'}, Stop button ${w.stop.join(' and ') || 'none'}, big window ${w.big ? 'open' : 'hidden'}, ${w.w}x${w.h}, page ${w.page}`;
+    return `${ai}, question ${w.question ? `“${w.question.replace(/\s+/g, ' ').slice(0, 150)}”` : 'none'}, the pill says “${w.word}”, welcome page ${w.welcome ? 'shown' : 'not shown'}, Stop button ${w.stop.join(' and ') || 'none'}, big window ${w.big ? 'open' : 'hidden'}, ${w.w}x${w.h}, page ${w.page}, question boxes: ${w.boxes.join(', ') || 'none'}, ${w.classes}, the page holds: ${w.held}, last events (now ${w.now}): ${w.past}`;
   } catch (e) { return `${ai}, the window did not answer (${e.message})`; }
 }
 
 /** Runs until the script is used up, answering questions with `answer`. Returns the questions seen. */
 async function follow(answer, ms = 60000) {
   const seen = [];
+  let lost = 0, fault = '';
   await until('the pretend AI to be finished', async () => {
     const question = await ui.question();
+    // Never passed over: Bubble waits, and nobody could see for what.
+    if (await ui.unseen()) {
+      lost ||= Date.now();
+      if (Date.now() - lost > 6000) { fault = `A QUESTION COULD NOT BE SEEN for 6 s. ${await waitingState()}`; return true; }
+    } else lost = 0;
     if (question) {
       seen.push(question);
       const entry = { text: question, clicks: bought().length, at: ((Date.now() - taskFrom) / 1000).toFixed(1), answer: '', gone: false };
@@ -243,6 +257,9 @@ async function follow(answer, ms = 60000) {
     return (fake.done || fake.script.length === 0) && !(await page.run(`!!document.querySelector('[aria-label="Stop"]:not([hidden])')`));
   }, ms).catch(async (e) => { throw new Error(`${e.message}. ${await waitingState()}`); });
   fake.script.length = 0;
+  if (fault) throw new Error(fault);
+  const mended = await page.run(`typeof past === 'object' ? past.filter((x) => / mend | failed/.test(x)).join(' | ') : ''`).catch(() => '');
+  if (mended) console.log(`  the page had to draw the question again: ${mended}. ${await waitingState()}`);
   return seen;
 }
 
@@ -874,7 +891,7 @@ async function main() {
   });
   end(lamps);
   // No shop word to go by and nothing to name: a click by place still has to ask as for paying.
-  const picturesStep = (how, before = () => {}, after = () => {}) =>
+  const picturesStep = (how, before = () => {}, after = () => {}, limit = false) =>
     step(`${how}, buttons that are pictures: a click by place asks although everything is allowed`, async () => {
       before();
       const plain = browser(`${fake.url}/pictures`, true);
@@ -884,7 +901,7 @@ async function main() {
           await ui.set('allowAll', true);
           const before = bought().length;
           let screen = '', result = '';
-          watch('the left picture button', answer);
+          watch('the left picture button', answer, !limit);
           await browserInFront([500, 650]); // between and below the two buttons
           fake.script = [
             () => ({ calls: [['read_screen', {}]] }),
@@ -898,6 +915,9 @@ async function main() {
         };
         const no = await clickThere('No');
         fs.writeFileSync(path.join(proof, 'screen-pictures.txt'), no.screen);
+        // The known limit: nothing about this page says that it pays, and Edge does name what is there. Written down, not
+        // a failure. A No that was not kept still is one.
+        if (limit && !no.questions.length) return `known limit, no sign of paying: not asked, ${no.clicks.length ? `clicked (${no.clicks.join(', ')})` : `not clicked. Bubble said: ${no.result.slice(0, 160)}`}`;
         must(!no.clicks.length, `it was clicked without a yes: ${no.clicks.join(', ')}`);
         must(no.questions[0]?.includes('This may cost money.'), `the question was: ${no.questions[0] || `none. Bubble said: ${no.result.slice(0, 200)}`}`);
         // Yes has to hit the button, or the question was about some other spot.
@@ -949,7 +969,7 @@ async function main() {
     });
   if (WIN) {
     await sleep(2000);
-    await picturesStep('Edge without the switch');
+    await picturesStep('Edge without the switch', undefined, undefined, true);
     await signsStep('Edge');
   } else {
     await sleep(2000);

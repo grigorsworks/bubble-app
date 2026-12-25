@@ -52,7 +52,7 @@ const VOICE = false;
 
 const state = {
   open: false, chats: [], chat: null, search: '', menu: null, renaming: null, deleting: null,
-  page: null, settingsPage: 'general', drafts: {}, busy: false, steps: [], ask: null, askShown: 0, error: '',
+  page: null, settingsPage: 'general', drafts: {}, busy: false, steps: [], ask: null, askShown: 0, askHidden: false, error: '',
   settings: { provider: 'anthropic', connection: 'api', models: {}, theme: 'system' }, saved: new Set(), version: '',
   voice: null, listening: false, writing: false, heard: '', voiceNote: '', spokenChat: null, timers: [], answer: '', address: '',
   tab: 'api', connecting: null, removing: null, picking: null, models: {}, note: {}, working: false, busyChat: null,
@@ -119,8 +119,9 @@ function question() {
   const ask = state.ask;
   const answer = (value) => () => {
     // A Yes that was already on its way when the question appeared doesn't count.
-    if (state.ask !== ask || (value !== 'no' && performance.now() - state.askShown < 600)) return;
+    if (state.ask !== ask || (value !== 'no' && (state.askHidden || performance.now() - state.askShown < 600))) return;
     state.ask = null;
+    asks++;
     api.answer(value);
     renderAll();
   };
@@ -418,6 +419,7 @@ async function toNewChat() {
 function showPage(page) {
   state.page = page;
   api.page(page);
+  note('page', page);
   state.connecting = state.removing = state.picking = null;
   if (page === 'chat') buildChat(); else buildSettings();
   renderChats();
@@ -486,6 +488,7 @@ async function deliver(text, spoken) {
   state.error = '';
   state.steps = [];
   state.ask = null; // A typed yes or no answers it; anything else replaces the task.
+  asks++;
   state.busy = true;
   showAnswer('');
   state.busyChat = state.chat.id;
@@ -540,6 +543,7 @@ function renderTranscript(toBottom = false) {
   else if (state.error) footer.append(problem(state.error, false));
   scroller.replaceChildren(h('div', { class: 'column' }, rows, footer));
   scroller.scrollTop = toBottom || atBottom ? scroller.scrollHeight : at;
+  checkAsk();
 }
 
 const problem = (text, settings, calm = settings) => h('div', { class: `problem${calm ? ' calm' : ''}` }, h('span', {}, text),
@@ -642,7 +646,7 @@ function buildSettings() {
   const fresh = !shown || shown.dataset.page !== state.settingsPage;
   const [, name] = PAGES.find((p) => p?.[0] === state.settingsPage);
   const content = { general: generalPage, ai: aiPage, appearance: appearancePage, voice: voicePage, permissions: permissionsPage, updates: updatesPage }[state.settingsPage]();
-  const body = h('div', { class: 'body', 'data-page': state.settingsPage }, h('div', { class: fresh ? 'page' : '' }, content));
+  const body = h('div', { class: 'body', 'data-page': state.settingsPage }, settingsAsk = h('div', { class: 'footer' }), h('div', { class: fresh ? 'page' : '' }, content));
   main.replaceChildren(h('div', { class: 'settings' },
     h('div', { id: 'list' }, h('h2', { class: 'drag' }, 'Settings'),
       PAGES.map((p) => p ? h('button', { class: state.settingsPage === p[0] ? 'on' : '', onclick: () => {
@@ -654,6 +658,8 @@ function buildSettings() {
     h('div', { class: 'pane' }, h('h1', { class: 'drag' }, name), body)));
   body.scrollTop = at;
   input = sendButton = micButton = null;
+  renderSettingsAsk();
+  checkAsk();
 }
 
 async function set(key, value) {
@@ -952,7 +958,81 @@ async function loadKeys() {
 function renderAll() {
   renderPill();
   renderAskBox();
-  if (state.page === 'chat') { renderTranscript(); renderSend(); }
+  if (state.page === 'chat') { renderTranscript(); renderSend(); } else renderSettingsAsk();
+  checkAsk();
+}
+
+/** A waiting question shows in Settings too, without touching what is being typed there. */
+let settingsAsk;
+function renderSettingsAsk() { if (state.page === 'settings') settingsAsk?.replaceChildren(...(state.ask ? [question()] : [])); }
+
+// ---------- A waiting question can always be seen ----------
+
+// What happened last, with times, for the test's log. Only names, never what a question or a chat says.
+const past = [];
+function note(what, more = '') { past.push(`${Math.round(performance.now())} ${what}${more === '' ? '' : ` ${more}`}`); if (past.length > 20) past.shift(); }
+/** Counts what changes the question, so that a late answer about it is not taken for news. */
+let asks = 0;
+const TURN = 1500; // opening and closing take less, and the question may be out of sight for that long
+let turning = 0, mending = false, askTimer;
+const inSight = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+/** The boxes of the waiting question; not the one about deleting a chat. */
+const askBoxes = () => [...document.querySelectorAll('.question')].filter((el) => !el.closest('.veil'));
+
+/** While Bubble waits for an answer, exactly one question is in sight. If not, it is drawn again, and a yes counts only
+    from when it can be seen. */
+function checkAsk() {
+  if (mending) return;
+  clearTimeout(askTimer);
+  if (!state.ask) { state.askHidden = false; return; }
+  let boxes = askBoxes(), seen = boxes.filter(inSight).length;
+  const wait = turning ? turning + TURN - performance.now() : 0;
+  if (wait <= 0 && (boxes.length !== 1 || seen !== 1)) {
+    note('mend', `${boxes.length} boxes, ${seen} seen, window ${win.hidden ? 'hidden' : win.className || 'shown'}, bubble ${closed.className || 'shown'}`);
+    state.askHidden = true;
+    mending = true;
+    try { mend(); } catch (error) { console.error(error); } finally { mending = false; }
+    boxes = askBoxes();
+    seen = boxes.filter(inSight).length;
+  }
+  if (!seen) state.askHidden = true;
+  else if (state.askHidden) { state.askHidden = false; state.askShown = performance.now(); note('ask in sight'); }
+  if (wait > 0 || seen !== 1) askTimer = setTimeout(checkAsk, wait > 0 ? wait + 20 : 1000);
+}
+
+/** Ends an opening or closing that got stuck, and draws the place where the question belongs. */
+function mend() {
+  halt();
+  win.classList.remove('waiting');
+  win.hidden = !state.open;
+  sizeWindow();
+  layClosed();
+  closed.classList.remove('moving', 'blank', 'away');
+  closed.classList.toggle('away', state.open);
+  Saturn.move(state.open ? mini() : $('logo'));
+  Saturn.show(true);
+  if (state.open) showPage(state.page || 'chat'); else main.replaceChildren();
+  renderAll();
+  if (state.open && state.page === 'chat') renderTranscript(true);
+}
+
+/** Asks the main program which question is open, so that a lost message can't leave Bubble waiting. */
+async function askAgain() {
+  if (still || !api.asked) return;
+  const before = asks, ask = await api.asked().catch(() => undefined);
+  if (ask === undefined || before !== asks) return;
+  if (ask ? state.ask?.question === ask.question && state.ask.detail === ask.detail : !state.ask) return;
+  note('ask found again', ask ? 'open' : 'none');
+  showAsk(ask);
+}
+
+function showAsk(ask) {
+  asks++;
+  state.ask = ask || null;
+  state.askShown = performance.now();
+  if (state.open && state.ask && state.page !== 'chat') showPage('chat');
+  renderAll();
+  if (state.page === 'chat') renderTranscript(true);
 }
 
 // The bubble turns into the window and back in one motion, as on the Mac. The real window can only jump to a new size,
@@ -992,13 +1072,26 @@ const corner = () => { const m = box(mini()); return { x: m.x + 18, y: m.y + 17,
 async function setOpen({ open, round: theirs, spot }) {
   const mine = ++round;
   state.open = open;
-  await (open ? opening : closing)(spot, () => api.ready(theirs), () => mine === round);
+  turning = performance.now();
+  note(open ? 'open' : 'close', mine);
+  try {
+    await (open ? opening : closing)(spot, () => api.ready(theirs), () => mine === round);
+  } catch (error) { note('failed', String(error?.name || '')); throw error; } finally {
+    if (mine === round) {
+      note(open ? 'opened' : 'closed', mine);
+      turning = 0;
+      checkAsk();
+      clearTimeout(askTimer);
+      if (state.ask) askTimer = setTimeout(checkAsk, 300);
+    }
+  }
 }
 
 async function opening(spot, ready, current) {
   halt();
   // All of the window is made first, unseen, while the bubble is still there.
   $('ask-box').replaceChildren();
+  askAgain();
   sizeWindow(spot);
   win.classList.add('waiting');
   win.hidden = false;
@@ -1021,6 +1114,7 @@ async function opening(spot, ready, current) {
   closed.classList.remove('away', 'blank');
   closed.classList.add('moving');
   win.classList.remove('waiting');
+  checkAsk();
   if (state.page === 'chat') input?.focus();
   if (!still) await play(calm.matches ? [
     [win, { opacity: [0, 1] }, { duration: 180, easing: 'ease-out' }],
@@ -1101,7 +1195,7 @@ addEventListener('keydown', (e) => {
   if (state.listening) { Ear()?.drop?.(); state.heard = ''; }
   else if (state.deleting) { state.deleting = null; renderOverlay(); }
   else if (state.menu) { state.menu = null; renderChats(); }
-  else if (state.ask) { state.ask = null; api.answer('no'); renderAll(); }
+  else if (state.ask) { state.ask = null; asks++; api.answer('no'); renderAll(); }
   else if (state.busy) stopWork();
   else if (state.search) { state.search = ''; win.querySelector('.field input').value = ''; renderChats(); }
   else api.close();
@@ -1114,9 +1208,11 @@ api.on('open', setOpen);
 api.on('busy', async (busy) => {
   const was = state.busy;
   state.busy = !!busy;
+  note('busy', !!busy);
   if (busy) { if (!was) { state.steps = []; state.busyChat ||= state.chat?.id; } }
   else {
     state.ask = null;
+    asks++;
     state.steps = state.steps.map((s) => (s.state === 'running' ? { ...s, state: 'stopped' } : s));
     state.busyChat = null;
     renderPill(); // Stop goes at once, whatever the disk does
@@ -1171,13 +1267,7 @@ api.on('step', ({ chatId, id, text, state: how }) => {
   renderPill();
   renderTranscript();
 });
-api.on('ask', (ask) => {
-  state.ask = ask || null;
-  state.askShown = performance.now();
-  if (state.open && state.ask && state.page !== 'chat') showPage('chat');
-  renderAll();
-  if (state.page === 'chat') renderTranscript(true);
-});
+api.on('ask', (ask) => { note('ask', ask ? 'open' : 'none'); showAsk(ask); });
 api.on('error', (text) => {
   state.error = String(text || '');
   if (!state.open) showAnswer(state.error);
@@ -1186,6 +1276,7 @@ api.on('error', (text) => {
 
 build();
 renderPill();
+askAgain();
 api.timers?.list().then(setTimers).catch(() => {});
 Promise.all([api.version(), api.settings.get()]).then(([version, settings]) => {
   state.version = version;
