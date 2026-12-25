@@ -25,6 +25,19 @@ You talk. It sees your screen, clicks and types for you.</p>
 
 Bubble is free and adds no limit of its own. Your AI's price and limits still count, and Anthropic may change how it counts use by other apps.
 
+## Download
+
+**The quick way:** click [Download for Mac](https://github.com/grigorsworks/bubble-app/releases/latest/download/Bubble-macOS.dmg). It always gives you the newest version. The same button is on [wayzerr.com/bubble](https://wayzerr.com/bubble).
+
+**From this GitHub page:**
+
+1. Click **Releases** on the right side of this page (on a phone, further down), or open [the newest release](https://github.com/grigorsworks/bubble-app/releases/latest).
+2. Under **Assets**, click `Bubble-macOS.dmg`.
+
+You can leave the other files alone. `SHA256SUMS` is only for checking that your download is the real one: `shasum -a 256 Bubble-macOS.dmg` should show the same long number. "Source code" is the code, not the app.
+
+A version for Windows and Linux is being worked on.
+
 ## Install
 
 1. Open `Bubble-macOS.dmg` and drag Bubble to Applications.
