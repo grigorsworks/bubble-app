@@ -89,6 +89,8 @@ enum Risk: Equatable, Sendable {
     var tools: [ToolSpec] { get }
     /// The screen as compact text, or only what changed since the last call.
     func screenText(changesOnly: Bool) async -> String?
+    /// Looks closer at what an action would press, where that has no name. Comes before `risk`, so the question is there on the first try.
+    func prepare(_ call: ToolCall) async
     /// Judged by Bubble's own rules, never by what the AI claims.
     func risk(of call: ToolCall) -> Risk
     /// A short line for the user, such as "Clicking “Save”".
@@ -104,6 +106,7 @@ enum Risk: Equatable, Sendable {
 
 extension Hands {
     var next: ToolCall? { get { nil } set {} }
+    func prepare(_ call: ToolCall) async {}
     func readAhead(_ calls: [ToolCall]) async -> String? { nil }
 }
 

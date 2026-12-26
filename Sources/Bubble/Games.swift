@@ -293,9 +293,10 @@ final class GameSight: @unchecked Sendable {
         }
     }
 
-    /// The very first reading on a Mac takes many seconds, so it happens once in the background, long before a game needs it.
+    /// The very first reading of a newly built Bubble takes many seconds (24 were measured), also after an update, so it happens once in the background, long before a game needs it.
     static func warmReading() {
-        let mark = ProcessInfo.processInfo.operatingSystemVersionString
+        let built = Bundle.main.executableURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }?.timeIntervalSince1970 ?? 0
+        let mark = "\(ProcessInfo.processInfo.operatingSystemVersionString) \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "") \(Int(built))"
         guard UserDefaults.standard.string(forKey: "readingReady") != mark else { return }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10) {
             guard let c = CGContext(data: nil, width: 320, height: 60, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
@@ -307,7 +308,8 @@ final class GameSight: @unchecked Sendable {
             r.recognitionLevel = .accurate
             r.usesLanguageCorrection = false
             r.recognitionLanguages = ["en-US"]
-            if (try? VNImageRequestHandler(cgImage: image).perform([r])) != nil { UserDefaults.standard.set(mark, forKey: "readingReady") }
+            // As games read, and as buttons are read. On a line of its own, so nothing waits behind it.
+            if (try? VNImageRequestHandler(cgImage: image).perform([r, ScreenWords.make()])) != nil { UserDefaults.standard.set(mark, forKey: "readingReady") }
         }
     }
 

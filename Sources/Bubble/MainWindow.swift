@@ -27,7 +27,10 @@ struct MainWindow: View {
             ZStack {
                 if model.showSettings {
                     // Starts below the header so it never scrolls under the close button or blocks window dragging.
-                    SettingsView(model: model).padding(.top, 44)
+                    VStack(spacing: 0) {
+                        SettingsView(model: model).padding(.top, 44).frame(minHeight: 0, maxHeight: .infinity).clipped()
+                        WaitingQuestion(assistant: assistant).padding(.bottom, assistant.confirm == nil ? 0 : 18).layoutPriority(1)
+                    }
                         .transition(.page)
                 } else {
                     ChatView(model: model, store: store, assistant: assistant, focusRequest: focusRequest)
@@ -67,9 +70,16 @@ struct MainWindow: View {
                 }
             }
         }
+        // Not under another question, behind the news or on a locked or dark screen: then nobody can read it.
+        .onChange(of: visibleQuestion, initial: true) { assistant.shows(visibleQuestion) }
+        .onDisappear { assistant.shows(nil) }
         .onChange(of: wantsEscape, initial: true) {
             model.escapeHook = wantsEscape ? { escape() } : nil
         }
+    }
+
+    private var visibleQuestion: String? {
+        ScreenSight.shared.lit && model.isOpen && pendingDelete == nil && !Updater.shared.showingNotes ? assistant.confirm?.id : nil
     }
 
     /// Escape answers questions with no, then stops the work, then clears the search, before it closes anything.
@@ -257,8 +267,10 @@ struct ChatView: View {
                         .transition(.page)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // A waiting question takes the room it needs from what is above it.
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped()
 
+            WaitingQuestion(assistant: assistant).frame(maxWidth: Self.column).layoutPriority(1)
             // An empty chat has no footer to say it in.
             if messages.isEmpty { storeProblem.padding(.horizontal, 24).padding(.top, 8) }
             Composer(text: draft, busy: assistant.busy, focused: $focused, onSend: send, onStop: { assistant.stop() })
@@ -277,16 +289,10 @@ struct ChatView: View {
 
     @ViewBuilder private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let request = assistant.confirm {
-                ConfirmCard(request: request) { assistant.answer($0) }
-                    .id(request.id)
-                    .transition(reduceMotion ? .opacity : .offset(y: 10).combined(with: .opacity))
-            }
             if !assistant.connected { problem(Engine.problem ?? "Connect an AI first, then I can answer.", settings: true) }
             else if let error = assistant.error { problem(error, settings: false) }
             storeProblem
         }
-        .animation(pop, value: assistant.confirm)
     }
 
     @ViewBuilder private var storeProblem: some View {
@@ -311,4 +317,48 @@ struct ChatView: View {
         withAnimation(pop) { assistant.send(text) }
         focused = true
     }
+}
+
+/// The question Bubble waits for, in one fixed place: above the message box of whatever chat is open, or under Settings.
+/// So it is never on a page that isn't there, and never twice.
+struct WaitingQuestion: View {
+    var assistant: Assistant
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if let request = assistant.confirm {
+                ConfirmCard(request: request, stillWaits: assistant.stillWaits) { assistant.answer($0) }
+                    .id(request.id)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24).padding(.vertical, 8)
+                    .transition(reduceMotion ? .opacity : .offset(y: 10).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .pop, value: assistant.confirm)
+    }
+}
+
+/// Whether the screen shows anything: not locked, not asleep and no screen saver. Made as Bubble starts, so that it knows of all of them.
+@Observable @MainActor final class ScreenSight {
+    static let shared = ScreenSight()
+    /// What keeps it dark now. Waking up doesn't unlock it.
+    private var dark: Set<String> = []
+    var lit: Bool { dark.isEmpty }
+
+    private init() {
+        if Self.isLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) { dark.insert("locked") }
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { dark.insert("asleep") }
+        let wide: NotificationCenter = DistributedNotificationCenter.default()
+        for (why, name, on, center) in [
+            ("locked", "com.apple.screenIsLocked", false, wide), ("locked", "com.apple.screenIsUnlocked", true, wide),
+            ("saver", "com.apple.screensaver.didstart", false, wide), ("saver", "com.apple.screensaver.didstop", true, wide),
+            ("asleep", NSWorkspace.screensDidSleepNotification.rawValue, false, NSWorkspace.shared.notificationCenter), ("asleep", NSWorkspace.screensDidWakeNotification.rawValue, true, NSWorkspace.shared.notificationCenter),
+        ] {
+            center.addObserver(forName: .init(name), object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.take(why, lit: on) } }
+        }
+    }
+    /// What macOS says about the session. It has this key only while the screen is locked.
+    nonisolated static func isLocked(_ session: [String: Any]?) -> Bool { session?["CGSSessionScreenIsLocked"] as? Bool == true }
+    func take(_ why: String, lit: Bool) { if lit { dark.remove(why) } else { dark.insert(why) } }
 }

@@ -10,6 +10,11 @@ final class Assistant {
     /// Waiting for the AI, with nothing new to show yet.
     private(set) var thinking = false
     private(set) var confirm: ConfirmRequest?
+    /// A yes came that didn't count, so the question says that it still waits.
+    private(set) var stillWaits = false
+    /// Since when the waiting question has been on the screen, and when it had been read aloud in full.
+    @ObservationIgnored private var shown: (id: String, at: ContinuousClock.Instant)?
+    @ObservationIgnored private var read: (id: String, at: ContinuousClock.Instant)?
     private(set) var error: String?
 
     /// Waiting times and limits against endless loops. Seconds, unless the name says otherwise.
@@ -21,7 +26,7 @@ final class Assistant {
         var makesUp = 10
         /// A game may need the same key or place many times.
         var sameCallInARow = 15, sameMoveInARow = 60
-        var silence = 120.0, offline = 30.0, connect = 30.0, action = 60.0, direct = 180.0, game = 320.0, windDown = 2.0, screen = 1.3, ahead = 0.4, shutDown = 1.5
+        var silence = 120.0, offline = 30.0, connect = 30.0, action = 60.0, direct = 180.0, game = 320.0, windDown = 2.0, prepare = 12.0, screen = 1.3, ahead = 0.4, shutDown = 1.5
         var redraw = 0.05
         /// A yes this soon after a question appeared was a second click on the one before it.
         var tooSoon = 0.35
@@ -31,7 +36,7 @@ final class Assistant {
     /// The reply to a message as it is written: the message, the reply, its text so far, and whether that is all of it.
     @ObservationIgnored var onReply: ((UUID, UUID, String, Bool) -> Void)?
     /// A question that waits for a yes or no, and the message it belongs to.
-    @ObservationIgnored var onQuestion: ((UUID, String) -> Void)?
+    @ObservationIgnored var onQuestion: ((UUID, ConfirmRequest) -> Void)?
 
     /// How long one request took, in milliseconds from the moment it was sent.
     struct Timing: Equatable, Sendable {
@@ -194,7 +199,7 @@ final class Assistant {
     }
 
     /// Returns the message it became, so that speech can go on in the same paragraph.
-    @discardableResult func send(_ text: String) -> UUID? {
+    @discardableResult func send(_ text: String, _ way: PayingYes.Way = .typed) -> UUID? {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let rest = Self.newChatRequest(text), !closed {
             if let turn { end(turn, .stopped) }
@@ -207,10 +212,19 @@ final class Assistant {
         if busy, Self.stopWords.contains(command) { stop(); return nil }
         // "Yes" said or typed while a question is open answers it. One that comes right as the
         // question appears was meant for something else.
-        if confirm != nil, turn?.chat == chat {
-            let yes = Self.yesWords.contains(command) && ContinuousClock.now - askedAt > .milliseconds(600)
-            if yes || Self.noWords.contains(command) {
-                store.send(text)
+        if let confirm {
+            let its = turn?.chat == chat, pays = RiskRules.pays(confirm.title), late = ContinuousClock.now - askedAt > .milliseconds(600)
+            // The question shows in every chat, so a no counts in every chat, and a yes too while it can be seen.
+            let seen = shown?.id == confirm.id ? shown?.at : nil
+            let no = Self.noWords.contains(command)
+            var yes = Self.yesWords.contains(command)
+            if pays, !no, yes || TalkMode.nods(text) {
+                yes = yes && late && PayingYes.counts(way, now: .now, shown: seen, read: read?.id == confirm.id ? read?.at : nil)
+                // Not a new request, which would end the work, and not lost without a word either.
+                guard yes else { askAgain(); return nil }
+            } else { yes = yes && late && (its || seen != nil) }
+            if yes || no {
+                if its { store.send(text) }
                 answer(yes)
                 return nil
             }
@@ -241,7 +255,7 @@ final class Assistant {
         // Only the newest message can go on. "New chat" is a request of its own.
         // While a question is open, only yes or no answers it. Everything else waits for its turn.
         let word = Self.plain(text)
-        guard confirm == nil || !(Self.yesWords.contains(word) || Self.noWords.contains(word)) else { return false }
+        if let confirm, Self.yesWords.contains(word) || Self.noWords.contains(word) || RiskRules.pays(confirm.title) && TalkMode.nods(text) { return false }
         guard !closed, !text.isEmpty, Self.newChatRequest(text) == nil, let chat = store.selectedID,
               let last = store.selected?.messages.last(where: \.fromUser), last.id == message,
               store.extend(message, with: text, in: chat) else { return false }
@@ -270,6 +284,20 @@ final class Assistant {
         new.task = Task { await run(new, quick: !quick.isEmpty) }
     }
 
+    /// The window says which question it shows, or nil when none can be seen.
+    func shows(_ question: String?) {
+        guard let question else { shown = nil; return }
+        if shown?.id != question { shown = (question, .now) }
+    }
+
+    /// The question was read aloud to its last word.
+    func wasRead(_ question: String) { if confirm?.id == question { read = (question, .now) } }
+
+    private func askAgain() {
+        stillWaits = true
+        if !model.isOpen { model.open() }
+    }
+
     /// A plain yes to controlling the Mac counts for this request only.
     func answer(_ yes: Bool) { answer(yes ? .once : .no) }
 
@@ -279,6 +307,7 @@ final class Assistant {
         if confirm?.forControl == true { Control.shared.answer(a) }
         self.verdict = nil
         confirm = nil
+        stillWaits = false
         refresh()
         verdict.resume(returning: a)
     }
@@ -677,6 +706,7 @@ final class Assistant {
         t.watch?.cancel()
         t.redraw?.cancel()
         confirm = nil
+        stillWaits = false
         verdict?.resume(returning: .no)
         verdict = nil
 
@@ -828,6 +858,10 @@ final class Assistant {
         }
         guard alive(t) else { return no("Stopped by the user.") }
 
+        // What isn't read by then counts as not read and gets its question.
+        _ = await Self.within(limits.prepare) { [hands] in await hands.prepare(call) }
+        guard alive(t) else { return no("Stopped by the user.") }
+
         var risk = hands.risk(of: call)
         if risk == .control {
             draw(t)
@@ -965,8 +999,9 @@ final class Assistant {
         askedAt = .now
         return await withCheckedContinuation { continuation in
             verdict = continuation
-            confirm = ConfirmRequest(id: UUID().uuidString, title: question, detail: detail, forControl: forControl)
-            if let turn { onQuestion?(turn.asked, question) }
+            let request = ConfirmRequest(id: UUID().uuidString, title: question, detail: detail, forControl: forControl)
+            confirm = request
+            if let turn { onQuestion?(turn.asked, request) }
             refresh()
         }
     }

@@ -10,6 +10,8 @@ final class TalkMode {
     private var words = ""
     private var settled = false
     private var lastWord = ContinuousClock.now
+    /// When the person began to say them, for a yes that is about money.
+    private var began: ContinuousClock.Instant?
     /// What was already sent of this paragraph, and the message it is in.
     private var paragraph = ""
     private var message: UUID?
@@ -94,7 +96,8 @@ final class TalkMode {
             speaker.read(text, of: reply, final: final)
         }
         assistant.onQuestion = { [weak self] asked, question in
-            if let self, spoken.contains(asked) { speaker.say(question) }
+            guard let self, spoken.contains(asked) else { return }
+            speaker.say(question.title) { [weak self] in self?.assistant.wasRead(question.id) }
         }
         followReply()
         followTrouble()
@@ -214,6 +217,7 @@ final class TalkMode {
         words = text
         settled = final
         trailsOff = voice.trailsOff
+        began = voice.talkBegan
         if closing { return }
         // Ending and stopping never wait for anything.
         if let before = Self.beforeEnd(text), final || before.isEmpty && !Self.softEnds.contains(Self.plain(text)) {
@@ -547,7 +551,7 @@ final class TalkMode {
             paragraph = ChatStore.joined(paragraph, text)
             return
         }
-        message = assistant.send(text)
+        message = assistant.send(text, .spoken(began))
         if let message { spoken.insert(message) }
         paragraph = message == nil ? "" : text
         if newChat == "" { show("New chat. What’s next?") }

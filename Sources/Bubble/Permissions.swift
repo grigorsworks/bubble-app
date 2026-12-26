@@ -174,7 +174,8 @@ struct PermissionRows: View {
         VStack(spacing: 16) {
             row(.control, "Control your Mac", "Lets Bubble click and type for you.")
             Theme.line.frame(height: 1).padding(.leading, 48)
-            row(.screen, "See your screen", "Lets Bubble look when text isn't enough.")
+            row(.screen, "See your screen", permissions.screen ? "Lets Bubble look when text isn't enough."
+                : "Lets Bubble look when text isn't enough. Without it, Bubble can't read buttons that are only pictures.")
         }
         .animation(reduceMotion ? nil : .pop, value: permissions.control)
         .animation(reduceMotion ? nil : .pop, value: permissions.screen)

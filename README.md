@@ -13,7 +13,7 @@ You talk. It sees your screen, clicks and types for you.</p>
 
 - **Just talk.** Ask about what's on your screen, or ask Bubble to do it.
 - **You see every move.** Bubble has its own blue pointer, and Stop ends it at once.
-- **It asks first.** Before it pays, sends or deletes. Paying asks every time, even with "allow everything" on.
+- **It asks first.** Before it pays, sends or deletes. "Allow everything" doesn't switch off the questions about paying. It can still miss one, see [below](#this-is-an-early-version).
 - **Private apps stay private.** Block an app or website and Bubble won't look at it or click in it.
 - **It keeps a list** of what it did, on your Mac, with Undo where that's possible.
 - **It talks back**, with a voice that runs on your Mac. You can switch it off.
@@ -53,7 +53,9 @@ What you ask, and what Bubble reads or sees on the screen to do it, goes to the 
 
 ## This is an early version
 
-- It can still miss a payment when neither the button nor the page says anything about buying or money. Keep an eye on it in shops.
+- It can still miss a payment, for example when a button has a wrong name, such as "Photo of a lamp", or has no name on a page Bubble doesn't take for a shop. Keep an eye on it in shops.
+- On pages it can't read, such as web games and drawing pages, it asks at nearly every click.
+- At the very first task Safari may show Bubble a page without its buttons, so Bubble says it can't find one. Ask again.
 - So far only Claude through Claude Code has been tried for real. The other AIs are built in but hardly tested.
 - The Windows and Linux app in `desktop/` has never run on a real Windows or Linux computer.
 - There are no automatic updates yet. New versions appear under Releases.

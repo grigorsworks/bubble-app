@@ -252,6 +252,8 @@ import ApplicationServices
 
     private func go(to tab: Tab, _ stopped: @escaping @Sendable () -> Bool) async throws -> String {
         guard let app = NSRunningApplication(processIdentifier: tab.app.pid), !app.isTerminated else { throw DirectError("\(tab.app.name) was closed.") }
+        // Choosing the tab may already bring its window up.
+        if let why = await Typing.shared.finish(stopped) { throw DirectError(why) }
         var there = false
         if let window = tab.window {
             there = await WebEyes.off { WebEyes.show(window, tab.ref, stopped) }
@@ -261,6 +263,7 @@ import ApplicationServices
         }
         try halt(stopped)
         guard there else { throw DirectError("The tab \(tab.line) didn't come to the front. The tabs may have changed; try again.") }
+        if let why = await Typing.shared.finish(stopped) { throw DirectError(why == "Stopped." ? why : "The tab is chosen, but \(tab.app.name) stays in the background, because the user is writing to Bubble right now.") }
         if let me = NSApp, me.isActive { me.yieldActivation(to: app) }
         app.activate()
         for _ in 0..<40 {

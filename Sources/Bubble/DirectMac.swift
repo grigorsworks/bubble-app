@@ -431,6 +431,8 @@ import IOKit.ps
         guard let one = same.first else { throw DirectError("There is no shortcut with exactly that name. Call shortcuts without a name to see the list.") }
         guard same.count == 1 else { throw DirectError("\(same.count) shortcuts have that name, so Bubble can't tell which one is meant. The user can rename one.") }
 
+        // A shortcut may open apps.
+        if let why = await Typing.shared.finish(stopped) { throw DirectError(why) }
         let files = FileManager.default, folder = files.temporaryDirectory.appendingPathComponent("bubble-shortcut-\(UUID().uuidString)")
         let entry = folder.appendingPathComponent("input.txt"), out = folder.appendingPathComponent("output.txt")
         do {
@@ -593,6 +595,9 @@ struct MacSound: Sendable {
         var a = a, can = DarwinBoolean(false)
         return AudioObjectHasProperty(device, &a) && AudioObjectIsPropertySettable(device, &a, &can) == noErr && can.boolValue
     }
+
+    /// Surely on and above 0. What isn't known counts as silent.
+    var canBeHeard: Bool { muted == false && (percent ?? 0) > 0 }
 
     static func read(_ known: AudioDeviceID? = nil) -> MacSound? {
         guard let device = known ?? get(AudioObjectID(kAudioObjectSystemObject), address(kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal), AudioDeviceID(0)),

@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var shownAt = Date.distantPast
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        _ = ScreenSight.shared   // from the start, or a screen locked before the window is first drawn would count as seen
         let screen = NSScreen.main ?? NSScreen.screens.first
         panel = OverlayPanel(contentRect: screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
@@ -98,6 +99,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if case .words(let words) = rule.action { assistant.send(words); return nil }
             return await hands.sounded(rule)
         }
+        // Places in MacHands count from the top of the main screen, like everything there.
+        hands.covers = { [weak self] p in
+            guard let self, let top = NSScreen.screens.first?.frame.maxY else { return false }
+            return model.isInteractive(local(CGPoint(x: p.x, y: top - p.y)))
+        }
+        hands.lookAtPointer = { [weak self] in self?.trackMouse() }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
@@ -372,6 +379,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] e in
             let own = e.cgEvent?.getIntegerValueField(.eventSourceUserData) == MacHands.magic
             MainActor.assumeIsolated { self?.clickedElsewhere(NSEvent.mouseLocation, byBubble: own) }
+        }) { monitors.append(m) }
+        // So that nothing Bubble does takes the keyboard away in the middle of a word.
+        Typing.shared.here = { [weak self] in self?.panel.isKeyWindow ?? false }
+        Typing.shared.held = { NSEvent.pressedMouseButtons != 0 }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
+            // Shift and Option with Enter make a new line.
+            let enter = [UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter)].contains(e.keyCode) && e.modifierFlags.isDisjoint(with: [.shift, .option])
+            let sent = enter || e.keyCode == UInt16(kVK_Escape), window = e.windowNumber
+            MainActor.assumeIsolated {
+                guard let self, window == self.panel.windowNumber else { return }
+                // In Japanese or Chinese, Enter and Escape first belong to the half-typed word.
+                Typing.shared.key(sent: sent && (self.panel.firstResponder as? NSTextView)?.hasMarkedText() != true)
+            }
+            return e
         }) { monitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
             guard e.keyCode == UInt16(kVK_Escape) else { return e }

@@ -36,9 +36,10 @@ final class Listening: Brain, @unchecked Sendable {
 @MainActor final class NoHands: Hands {
     var tools: [ToolSpec] { [ToolSpec(name: "timer", description: "", arguments: [:], required: [])] }
     func screenText(changesOnly: Bool) async -> String? { nil }
-    func risk(of call: ToolCall) -> Risk { .safe }
+    static var asks: String?, ran = 0
+    func risk(of call: ToolCall) -> Risk { Self.asks.map { .ask($0) } ?? .safe }
     func describe(_ call: ToolCall) -> String { "" }
-    func run(_ call: ToolCall) async -> ToolResult { ToolResult(id: call.id, text: call.name == "timer" ? "Set. It ends at 17:00:00." : "") }
+    func run(_ call: ToolCall) async -> ToolResult { Self.ran += 1; return ToolResult(id: call.id, text: call.name == "timer" ? "Set. It ends at 17:00:00." : "") }
     func stopEverything() {}
 }
 
@@ -157,6 +158,36 @@ let cases: [Case] = [
         guard let took else { return "it did not stop" }
         print("  stopped after", took.formatted(.units(allowed: [.milliseconds])))
         return Voice.shared.talking ? nil : "it stopped listening too"
+    },
+    Case(name: "paying: a yes counts only when the question was seen or heard first") { r in
+        r.start(); Listening.early = true; NoHands.asks = "Press “Buy”? This may cost money."
+        try await r.say("Get me the green lamp"); await r.quiet(1.5)
+        guard let id = r.assistant.confirm?.id else { return "no question: \(Listening.got)" }
+        try await r.say("Yes"); await r.quiet(1.5)
+        guard NoHands.ran == 0, r.assistant.confirm?.id == id, r.assistant.stillWaits, r.model.isOpen, Listening.got.count == 1 else { return "a yes to an unseen question: ran \(NoHands.ran), \(Listening.got)" }
+        // Begun before it had been read to the end.
+        let late = Task { try? await Task.sleep(for: .milliseconds(350)); r.assistant.wasRead(id) }
+        try await r.say("Yes please"); await r.quiet(1.5); await late.value
+        guard NoHands.ran == 0, r.assistant.confirm?.id == id, Listening.got.count == 1 else { return "a yes begun too early counted" }
+        try await r.say("Yes"); await r.quiet(1.5)
+        guard NoHands.ran == 1, Listening.got.count == 1 else { return "a yes after it was read: ran \(NoHands.ran), \(Listening.got)" }
+        return nil
+    },
+    Case(name: "paying: seen, then yes; and a no without seeing it") { r in
+        r.start(); Listening.early = true; NoHands.asks = "Press “Buy”? This may cost money."
+        try await r.say("Get me the green lamp"); await r.quiet(1.5)
+        guard let id = r.assistant.confirm?.id else { return "no question: \(Listening.got)" }
+        // It appears in the middle of the word.
+        let late = Task { try? await Task.sleep(for: .milliseconds(200)); r.assistant.shows(id) }
+        try await r.say("Yes"); await r.quiet(1.5); await late.value
+        guard NoHands.ran == 0, r.assistant.confirm?.id == id else { return "a yes begun before it was shown counted" }
+        try await r.say("Yes"); await r.quiet(2)
+        guard NoHands.ran == 1 else { return "a yes after seeing it didn't count" }
+        r.assistant.shows(nil); await r.quiet(3)
+        try await r.say("Get me the red lamp"); await r.quiet(1.5)
+        guard r.assistant.confirm != nil else { return "no second question: \(Listening.got)" }
+        try await r.say("No"); await r.quiet(1.5)
+        return NoHands.ran == 1 && r.assistant.confirm == nil ? nil : "the no didn't count"
     },
     Case(name: "stop listening ends it") { r in r.start(); try await r.say("Stop listening"); await r.quiet(1.2); return r.model.listening ? "still listening" : got([]) },
     Case(name: "a long request arrives whole") { r in

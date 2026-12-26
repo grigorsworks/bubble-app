@@ -2,7 +2,7 @@ import AppKit
 
 /// Bubble's own rules, asked about made-up buttons and pages. Free and instant.
 @MainActor enum Rules {
-    static func run() -> Bool {
+    static func run() async -> Bool {
         var bad = 0, n = 0
         func say(_ what: String, _ ok: Bool, _ got: Any) { n += 1; if !ok { bad += 1; print("BAD", what, "->", got) } }
         let safari = FrontApp(pid: 1, name: "Safari", bundle: "com.apple.Safari"), edit = FrontApp(pid: 2, name: "TextEdit", bundle: "com.apple.TextEdit")
@@ -87,6 +87,7 @@ import AppKit
         // A question can never be waved through for passwords or money.
         let bank = click(el("Transfer money"), safari, window: "My bank"); say("money is never", never(bank), bank)
         paying(say)
+        await unreadable(say)
         print(bad == 0 ? "RULES: all \(n) fine" : "RULES: \(bad) of \(n) wrong"); return bad == 0
     }
 }

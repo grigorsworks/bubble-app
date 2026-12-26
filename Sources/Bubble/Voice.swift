@@ -75,6 +75,8 @@ final class Voice {
     @ObservationIgnored private(set) var trailsOff = false
     /// Somebody is speaking right now, also when no word of it is written yet.
     var hearing: Bool { talking && soundNow() }
+    /// When the words given to `onTalk` last began to be spoken. Nil when that isn't known for all of them.
+    @ObservationIgnored private(set) var talkBegan: ContinuousClock.Instant?
     @ObservationIgnored lazy var soundNow: () -> Bool = { [recorder] in recorder.hearing }
 
     @ObservationIgnored private var line: Task<Void, Never>?
@@ -572,6 +574,7 @@ final class Voice {
                 return
             case .found(let length):
                 words.use(length)
+                talkBegan = heard.began
                 beginTalking()
                 onWake?()
             case .notYet where !heard.final || words.text.isEmpty || Words.tokens(words.text).count < 2 && Words.isHello(words.text):
@@ -585,7 +588,9 @@ final class Voice {
                 return
             }
         } else {
+            let fresh = words.text.isEmpty
             words.take(heard)
+            talkBegan = fresh ? heard.began : talkBegan.flatMap { a in heard.began.map { min(a, $0) } }
             tries = 0
         }
         // onWake or onTalk may have stopped it.
@@ -793,6 +798,8 @@ struct Heard: Sendable {
     enum Mark { case pause, phrase }
     var text = "", final = false
     var mark: Mark?
+    /// When this stretch of speech began. Nil when that isn't known.
+    var began: ContinuousClock.Instant?
 }
 
 /// Sound in, words out, for as long as needed. Every stretch of speech gets a fresh recogniser:
@@ -802,7 +809,7 @@ final class Ears: @unchecked Sendable {
     let words: AsyncThrowingStream<Heard, Error>
     let format: AVAudioFormat
 
-    private enum Item { case ear(Ear), phrase }
+    private enum Item { case ear(Ear, ContinuousClock.Instant), phrase }
     private let tongue: Tongue
     private let out: AsyncThrowingStream<Heard, Error>.Continuation
     private let queue: AsyncStream<Item>.Continuation
@@ -810,6 +817,10 @@ final class Ears: @unchecked Sendable {
     private var now: Ear?           // Has been given sound.
     private var spare: Ear?         // Ready for the next stretch.
     private var early: [AVAudioPCMBuffer] = []  // Sound that came before the spare was ready.
+    private var earlySince = ContinuousClock.now
+    /// The gate opens late: up to 0.4 s of sound from before it belongs to the words, and each piece arrives after it was
+    /// spoken. So this is the earliest that they can have begun.
+    private static let gate = Duration.seconds(0.5)
     private var pausedEarly = false
     private var done = false
     private var cancelled = false
@@ -827,10 +838,10 @@ final class Ears: @unchecked Sendable {
         Task.detached {
             do {
                 for await item in items {
-                    guard case .ear(let ear) = item else { out.yield(Heard(mark: .phrase)); continue }
+                    guard case .ear(let ear, let began) = item else { out.yield(Heard(mark: .phrase)); continue }
                     var open: Heard?
-                    for try await heard in ear.words { out.yield(heard); open = heard.final ? nil : heard }
-                    if let open { out.yield(Heard(text: open.text, final: true)) }
+                    for try await heard in ear.words { var heard = heard; heard.began = began; out.yield(heard); open = heard.final ? nil : heard }
+                    if let open { out.yield(Heard(text: open.text, final: true, began: began)) }
                     out.yield(Heard(mark: .pause))
                 }
                 out.finish()
@@ -844,9 +855,12 @@ final class Ears: @unchecked Sendable {
             if now == nil, let next = spare {
                 spare = nil
                 now = next
-                queue.yield(.ear(next))
+                queue.yield(.ear(next, .now - Self.gate))
             }
-            if let now { now.hear(sound) } else { early.append(sound); pausedEarly = false }
+            if let now { now.hear(sound) } else {
+                if early.isEmpty { earlySince = .now - Self.gate }
+                early.append(sound); pausedEarly = false
+            }
         }
     }
 
@@ -873,7 +887,7 @@ final class Ears: @unchecked Sendable {
                     if done {
                         // Finished before this one was ready, with words still waiting for it.
                         if early.isEmpty { next.cancel() } else {
-                            queue.yield(.ear(next))
+                            queue.yield(.ear(next, earlySince))
                             early.forEach(next.hear)
                             early = []
                             next.finish()
@@ -882,7 +896,7 @@ final class Ears: @unchecked Sendable {
                         return
                     }
                     guard !early.isEmpty else { spare = next; return }
-                    queue.yield(.ear(next))
+                    queue.yield(.ear(next, earlySince))
                     early.forEach(next.hear)
                     early = []
                     if pausedEarly { pausedEarly = false; next.finish(); prepare() } else { now = next }

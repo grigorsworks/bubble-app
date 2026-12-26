@@ -25,6 +25,10 @@ struct ScreenElement: @unchecked Sendable {
     var expanded: Bool?
     /// A password, card or code field. Its content is never read.
     var secret = false
+    /// What `Nameless` found out about something without a name: its names in the page's code, the link behind it, the words drawn on it.
+    var code = "", link = "", drawn = ""
+    /// It was looked at and couldn't be read, which is not the same as nothing being there.
+    var unread = false
     var inWeb = false
     var inDialog = false
     /// Null while the element is off screen: there is no place to click yet.

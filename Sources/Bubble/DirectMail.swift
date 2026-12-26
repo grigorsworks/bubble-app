@@ -197,6 +197,10 @@ import AppKit
     /// Adds the files, then reads the window back: only what Mail really shows is reported, and later sent.
     private func finish(_ made: Made, body: String, files: [FileStamp], to: [String]?, cc: [String]?, _ stopped: @escaping @Sendable () -> Bool) async throws -> DirectResult {
         guard let number = made.draft else { throw DirectError("Mail didn't open the draft.\(Self.halfMade)") }
+        // Mail comes forward only now, and not at all while the user goes on typing to Bubble. The draft is open either way.
+        if await Typing.shared.finish(stopped) == nil {
+            _ = try await Self.script("Application(\"com.apple.mail\").activate(); \"{}\"", [], java: true, limit: 10, stopped, half: Self.halfMade)
+        }
         var (raw, look) = try await settled(number, stopped)
         var doubts: [String] = []
         if !files.isEmpty {
@@ -560,7 +564,6 @@ import AppKit
       M.outgoingMessages.push(d);
       o.to.forEach(a => d.toRecipients.push(M.ToRecipient({ address: a })));
       o.cc.forEach(a => d.ccRecipients.push(M.CcRecipient({ address: a })));
-      M.activate();
       return { draft: d.id() };
     }
     """#
@@ -577,7 +580,6 @@ import AppKit
       delay(1);
       const n = r.id(), d = M.outgoingMessages.byId(n);
       d.content = o.body + "\n\n" + quote + "\n";
-      M.activate();
       return { draft: n };
     }
     """#

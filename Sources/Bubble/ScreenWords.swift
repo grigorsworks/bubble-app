@@ -25,23 +25,29 @@ enum ScreenWords {
     }
 
     /// What is found within `limit` seconds, top to bottom. Empty when nothing is there or it takes longer.
-    static func read(_ image: CGImage, limit: TimeInterval) async -> [Word] {
+    static func read(_ image: CGImage, limit: TimeInterval) async -> [Word] { await seen(image, limit: limit) ?? [] }
+
+    /// Nil when it couldn't be read: too slow, failed or stopped. Empty only when it was read and nothing is there.
+    /// A button goes `first`: it doesn't wait behind a whole window, its time starts when its turn comes, and faint words come along too.
+    static func seen(_ image: CGImage, limit: TimeInterval, first: Bool = false) async -> [Word]? {
         let request = make()
-        let answer = FirstAnswer<[Word]>()
+        let answer = FirstAnswer<[Word]?>()
+        @Sendable func clock(_ seconds: TimeInterval) {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + max(0.05, seconds)) { if answer.give(nil) { request.cancel() } }
+        }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { done in
                 answer.wait(done)
-                line.async {
+                (first ? buttons : line).async {
                     if answer.isGiven { return }
-                    guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { answer.give([]); return }
-                    answer.give(words(request.results ?? [], CGSize(width: image.width, height: image.height)))
+                    if first { clock(limit) }
+                    guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { answer.give(nil); return }
+                    answer.give(words(request.results ?? [], CGSize(width: image.width, height: image.height), from: first ? 0 : clear))
                 }
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + max(0.05, limit)) {
-                    if answer.give([]) { request.cancel() }
-                }
+                clock(first ? limit + 1 : limit)
             }
         } onCancel: {
-            if answer.give([]) { request.cancel() }
+            if answer.give(nil) { request.cancel() }
         }
     }
 
@@ -74,6 +80,7 @@ enum ScreenWords {
 
     /// One picture at a time: two at once only slow each other down.
     private static let line = DispatchQueue(label: "bubble.words", qos: .userInitiated)
+    private static let buttons = DispatchQueue(label: "bubble.words.buttons", qos: .userInitiated)
 
     /// Measured at 1400 px: accurate 60-140 ms with 98% of lines right, fast 10-40 ms with half of the small print wrong.
     /// Finding out the language costs up to 200 ms more, and only these need it: Latin and Cyrillic are read without.
@@ -87,12 +94,15 @@ enum ScreenWords {
         return r
     }
 
+    /// Words read less surely than this are usually none at all.
+    static let clear: Float = 0.3
+
     /// Vision's lines, cut where a wide gap shows that two things only happen to stand side by side.
-    static func words(_ found: [VNRecognizedTextObservation], _ size: CGSize) -> [Word] {
+    static func words(_ found: [VNRecognizedTextObservation], _ size: CGSize, from least: Float = clear) -> [Word] {
         var out: [Word] = []
         func place(_ b: CGRect) -> CGRect { CGRect(x: b.minX * 1000, y: (1 - b.maxY) * 1000, width: b.width * 1000, height: b.height * 1000) }
         for seen in found {
-            guard let best = seen.topCandidates(1).first, best.confidence >= 0.3 else { continue }
+            guard let best = seen.topCandidates(1).first, best.confidence >= least else { continue }
             let text = best.string, whole = place(seen.boundingBox)
             // Gaps are compared in pixels: thousandths differ between the two directions.
             let gap = whole.height / 1000 * size.height * 1.3

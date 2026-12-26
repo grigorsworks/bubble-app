@@ -242,16 +242,18 @@ private struct Mark: View {
 /// Asks before a risky action, or whether Bubble may control the Mac. Only a deliberate press on a yes approves it.
 struct ConfirmCard: View {
     private let request: ConfirmRequest
+    private let stillWaits: Bool
     private let onAnswer: (Control.Answer) -> Void
 
-    init(request: ConfirmRequest, onAnswer: @escaping (Control.Answer) -> Void) {
+    init(request: ConfirmRequest, stillWaits: Bool = false, onAnswer: @escaping (Control.Answer) -> Void) {
         self.request = request
+        self.stillWaits = stillWaits
         self.onAnswer = onAnswer
     }
 
     var body: some View {
         // Any change to the question starts again, with a new wait and no answer.
-        Question(request: request, onAnswer: onAnswer)
+        Question(request: request, stillWaits: stillWaits, onAnswer: onAnswer)
             .id([request.id, request.title, request.detail])
     }
 }
@@ -290,6 +292,7 @@ struct ConfirmCard: View {
 
 private struct Question: View {
     let request: ConfirmRequest
+    let stillWaits: Bool
     let onAnswer: (Control.Answer) -> Void
     @State private var gate = PressGate()
     @State private var armed = false
@@ -297,22 +300,18 @@ private struct Question: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let detail = PlainText.shown(request.detail)
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: PlainText.oneLine(request.title))
-                    .font(Theme.font(15, .bold)).foregroundStyle(Theme.ink)
-                    .accessibilityAddTraits(.isHeader)
-                if request.forControl {
-                    // Bubble's own words, so they need no box.
-                    Text(verbatim: detail.text).font(Theme.font(13)).foregroundStyle(Theme.ink).lineSpacing(2)
-                }
-                Text(verbatim: request.forControl ? "You can switch this off in Settings." : note(detail))
-                    .font(Theme.font(12)).foregroundStyle(Theme.soft)
+        // In a low window the details get less room first; then all of the words scroll. The buttons never do.
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 12) { words(190); waiting; answers }
+            VStack(alignment: .leading, spacing: 12) { words(90); waiting; answers }
+            VStack(alignment: .leading, spacing: 12) {
+                ScrollView { words(190) }.scrollIndicators(.visible).frame(minHeight: 40)
+                // What matters most never scrolls away.
+                Text(verbatim: "Scroll to read all of it." + (RiskRules.pays(request.title) ? " " + RiskRules.costs : ""))
+                    .font(Theme.font(12, .bold)).foregroundStyle(Theme.ink)
+                waiting
+                answers
             }
-            .fixedSize(horizontal: false, vertical: true)
-            if !request.forControl, !detail.text.isEmpty { DetailBox(text: detail.text) }
-            answers
         }
         .padding(16)
         .frame(maxWidth: 460, alignment: .leading)
@@ -329,6 +328,35 @@ private struct Question: View {
             try? await Task.sleep(for: .seconds(PressGate.wait))
             if !Task.isCancelled { withAnimation(.easeOut(duration: 0.15)) { armed = true } }
         }
+    }
+
+    /// A yes came too early, or while the question couldn't be seen.
+    @ViewBuilder private var waiting: some View {
+        if stillWaits, answer == nil {
+            Text(verbatim: "I’m still waiting. " + (PayingYes.onlyClick ? "Press a button to answer." : "Press a button, or say or type yes now that you can read this."))
+                .font(Theme.font(13, .bold)).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The question and exactly what it is about.
+    private func words(_ most: CGFloat) -> some View {
+        let detail = PlainText.shown(request.detail)
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: PlainText.oneLine(request.title))
+                    .font(Theme.font(15, .bold)).foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                if request.forControl {
+                    // Bubble's own words, so they need no box.
+                    Text(verbatim: detail.text).font(Theme.font(13)).foregroundStyle(Theme.ink).lineSpacing(2)
+                }
+                Text(verbatim: request.forControl ? "You can switch this off in Settings." : note(detail))
+                    .font(Theme.font(12)).foregroundStyle(Theme.soft)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if !request.forControl, !detail.text.isEmpty { DetailBox(text: detail.text, most: most) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Bubble's own words, always outside the box, so nothing in the box can pass for them.
@@ -412,6 +440,7 @@ private struct Question: View {
 /// The exact details, as plain text. Long ones scroll, and always say when there is more.
 private struct DetailBox: View {
     let text: String
+    let most: CGFloat
     @State private var scroll = ScrollPosition()
     @State private var view = Reach()
     @State private var hover = false
@@ -437,7 +466,7 @@ private struct DetailBox: View {
             .onScrollGeometryChange(for: Reach.self) {
                 Reach(top: $0.contentOffset.y, page: $0.containerSize.height, total: $0.contentSize.height)
             } action: { _, new in view = new }
-            .frame(maxHeight: 190)
+            .frame(maxHeight: most)
             .fixedSize(horizontal: false, vertical: true)
             if view.overflows { more }
         }

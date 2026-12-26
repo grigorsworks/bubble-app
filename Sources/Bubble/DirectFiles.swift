@@ -249,6 +249,7 @@ import UniformTypeIdentifiers
     }
 
     private func open(_ call: ToolCall, _ stopped: @escaping @Sendable () -> Bool) async throws -> DirectResult {
+        if let why = await Typing.shared.finish(stopped) { throw DirectError(why) }
         let (question, mark) = try opening(call)
         if question != nil { try approved(mark, call) }
         if stopped() { throw DirectError("Stopped.") }
@@ -258,17 +259,27 @@ import UniformTypeIdentifiers
             return DirectResult("Asked Finder to show \(short).")
         }
         let how = NSWorkspace.OpenConfiguration()
-        how.activates = true
-        let once = FileOnce<String>()
-        let app = try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
+        let starts = Opening.hasToStart(url.pathExtension.lowercased() == "app" ? url : NSWorkspace.shared.urlForApplication(toOpen: url))
+        how.activates = !starts
+        let once = FileOnce<(name: String, at: URL?)>()
+        let app = try await withCheckedThrowingContinuation { (c: CheckedContinuation<(name: String, at: URL?), Error>) in
             once.set(c)
             NSWorkspace.shared.open(url, configuration: how) { app, error in
                 if let error { once.finish(.failure(DirectError("It could not be opened: \(error.localizedDescription)"))) }
-                else { once.finish(.success(app?.localizedName ?? "its app")) }
+                else { once.finish(.success((app?.localizedName ?? "its app", app?.bundleURL))) }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + 20) { once.finish(.failure(DirectError("The app is still starting. Wait for it, don't open the file again."))) }
         }
-        return DirectResult("Opened \(short) in \(app).")
+        if starts, let at = app.at {
+            if let why = await Typing.shared.finish(stopped) {
+                return DirectResult("Opened \(short) in \(app.name)" + (why == Typing.why ? ", behind Bubble, because the user is writing to Bubble right now." : ". It was stopped before it came to the front."))
+            }
+            // The file is open already, so whatever macOS answers here, or if it never does, the work is done.
+            let seen = FileFlag()
+            Opening.forward(at) { _, _ in seen.raise() }
+            for _ in 0..<250 where !seen.up && !stopped() { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        return DirectResult("Opened \(short) in \(app.name).")
     }
 
     // MARK: Organise

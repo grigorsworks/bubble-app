@@ -65,7 +65,7 @@ let args = CommandLine.arguments
 Task { @MainActor in
     let part = Int(args.dropFirst(2).first ?? "0") ?? 0, parts = Int(args.dropFirst(3).first ?? "1") ?? 1
     if args.dropFirst().first == "faults" { exit(await Faults.run(part, parts) ? 0 : 1) }
-    if args.dropFirst().first == "rules" { let a = Rules.run(), b = Quick.run(); exit(a && b ? 0 : 1) }
+    if args.dropFirst().first == "rules" { let a = await Rules.run(), b = Quick.run(); exit(a && b ? 0 : 1) }
     if args.dropFirst().first == "signin" { exit(await SignInTests.run() ? 0 : 1) }
     if args.dropFirst().first == "chaos" { exit(await Chaos.run(seconds: 35) ? 0 : 1) }
     let only = Set(ProcessInfo.processInfo.environment["ONLY"]?.split(separator: ",").map(String.init) ?? [])

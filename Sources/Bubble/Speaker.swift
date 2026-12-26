@@ -29,6 +29,8 @@ final class Speaker {
     @ObservationIgnored private var recent: [[String]] = []
     @ObservationIgnored private var silentSince = ContinuousClock.now
     @ObservationIgnored private var rest: Task<Void, Never>?
+    /// Told once this line, and with it all before it, was heard to its last word. A hush drops it.
+    @ObservationIgnored private var told: (line: Int, done: () -> Void)?
 
     var works: Bool { mouth.works }
 
@@ -40,7 +42,7 @@ final class Speaker {
         speed = stored.object(forKey: "speakSpeed") as? Double ?? 1
         mouth = Mouth(folder: Bundle.main.resourceURL?.appending(path: "Kokoro"),
                       library: Bundle.main.privateFrameworksURL?.appending(path: "libbubblevoice.dylib"))
-        mouth.onSilence = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.finished() } } }
+        mouth.onSilence = { [weak self] line, whole in DispatchQueue.main.async { MainActor.assumeIsolated { self?.silent(after: line, whole: whole) } } }
     }
 
     /// Loads the voice before it is needed, so the first word comes quickly.
@@ -55,22 +57,23 @@ final class Speaker {
     func read(_ whole: String, of id: UUID, final: Bool) {
         guard on, id != left else { return }
         if reply != id { hush(); reply = id; text = Spoken() }
-        text.take(whole, final: final).forEach(say)
+        text.take(whole, final: final).forEach { say($0) }
     }
 
-    /// One line of its own, such as a question.
-    func say(_ line: String) {
+    /// One line of its own, such as a question. `heard` comes when it was played to the end, never when it was cut off.
+    func say(_ line: String, heard: (() -> Void)? = nil) {
         let line = Spoken.clean(line)
         guard on, !line.isEmpty else { return }
         rest?.cancel()
         speaking = true
         recent.append(Words.tokens(line).map(\.word))
         if recent.count > 12 { recent.removeFirst() }
-        mouth.say(line, persona: persona, speed: Float(speed))
+        let number = mouth.say(line, persona: persona, speed: Float(speed))
+        if let heard { told = (number, heard) }
     }
 
     /// For the tests: as if this was just said, without a sound.
-    func pretend(_ line: String) { recent.append(Words.tokens(line).map(\.word)); silentSince = .now + .seconds(20) }
+    func pretend(_ line: String, number: Int = 0, heard: (() -> Void)? = nil) { told = heard.map { (number, $0) }; recent.append(Words.tokens(line).map(\.word)); silentSince = .now + .seconds(20) }
 
     /// The example in Settings, also with the switch off.
     func sample() {
@@ -86,9 +89,19 @@ final class Speaker {
     func hush() {
         if let reply { left = reply }
         reply = nil
+        told = nil
         guard speaking else { return }
         mouth.hush()
         finished()
+    }
+
+    /// Not private, because the tests can only pretend that something was heard.
+    func silent(after line: Int, whole: Bool) {
+        finished()
+        // An older silence can arrive after a new line was asked for.
+        guard let told, told.line <= line else { return }
+        self.told = nil
+        if whole { told.done() }
     }
 
     private func finished() {
@@ -148,6 +161,19 @@ final class Mouth: @unchecked Sendable {
     /// Goes up with every hush; sound made for an older number is thrown away.
     private var turn = 0
     private var waiting = 0
+    /// The number of the newest line, and what is known about hearing everything since the last silence.
+    private var lines = 0, heard = Heard()
+
+    /// Whether what is played can be heard. The player says that it is done also when the Mac is muted.
+    struct Heard {
+        private var all = true
+        /// Something couldn't be made or played.
+        mutating func lost() { all = false }
+        /// Asked as the sound begins and as each part of it ends.
+        mutating func check(_ sound: MacSound?) { if sound?.canBeHeard != true { all = false } }
+        mutating func end() -> Bool { defer { all = true }; return all }
+    }
+    private func check() { let sound = MacSound.read(); lock.withLock { heard.check(sound) } }
 
     private var engine: Engine?
     private let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
@@ -158,8 +184,8 @@ final class Mouth: @unchecked Sendable {
     private var observer: NSObjectProtocol?
     private let system = AVSpeechSynthesizer()
 
-    /// Everything that was asked for has been heard.
-    var onSilence: (@Sendable () -> Void)?
+    /// Everything that was asked for has been heard: up to which line, and whether all of it could be heard.
+    var onSilence: (@Sendable (Int, Bool) -> Void)?
 
     init(folder: URL?, library: URL?) { self.folder = folder; self.library = library }
 
@@ -180,22 +206,24 @@ final class Mouth: @unchecked Sendable {
         playing.async { [self] in if pending.isEmpty { switchOff() } }
     }
 
-    func say(_ line: String, persona: Int, speed: Float) {
-        let mine = lock.withLock { waiting += 1; return turn }
+    @discardableResult func say(_ line: String, persona: Int, speed: Float) -> Int {
+        let (mine, number) = lock.withLock { waiting += 1; lines += 1; return (turn, lines) }
         thinking.async { [self] in
             guard lock.withLock({ turn == mine }) else { return }
             let sounds = make(line, persona: persona, speed: speed) { self.lock.withLock { self.turn == mine } }
             playing.async { [self] in
                 guard lock.withLock({ turn == mine }) else { return }
+                if sounds.isEmpty { lock.withLock { heard.lost() } } else { check() }
                 sounds.forEach(play)
                 lock.withLock { waiting -= 1 }
                 checkSilence()
             }
         }
+        return number
     }
 
     func hush() {
-        lock.withLock { turn += 1; waiting = 0 }
+        lock.withLock { turn += 1; waiting = 0; _ = heard.end() }
         playing.async { [self] in pending = []; player.stop() }
     }
 
@@ -209,12 +237,12 @@ final class Mouth: @unchecked Sendable {
         for part in engine.words.numbers(line) where wanted() {
             let ids = [0] + part + [0], step = 256 * 4
             let at = (persona * 510 + min(part.count, 509)) * step
-            guard at + step <= engine.styles.count else { continue }
+            guard at + step <= engine.styles.count else { lock.withLock { heard.lost() }; continue }
             var length = 0
             let made = engine.styles.withUnsafeBytes { all in
                 engine.say(engine.handle, ids, ids.count, all.baseAddress!.advanced(by: at).assumingMemoryBound(to: Float.self), speed, &length)
             }
-            guard let made else { continue }
+            guard let made else { lock.withLock { heard.lost() }; continue }
             defer { engine.free(made) }
             if let sound = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(length)) {
                 sound.frameLength = AVAudioFrameCount(length)
@@ -273,7 +301,7 @@ final class Mouth: @unchecked Sendable {
     // MARK: Loudspeaker, only on `playing`
 
     private func play(_ sound: AVAudioPCMBuffer) {
-        guard switchOn() else { return }
+        guard switchOn() else { lock.withLock { heard.lost() }; return }
         count += 1
         pending.append((count, sound))
         schedule(sound, count)
@@ -286,13 +314,18 @@ final class Mouth: @unchecked Sendable {
                 // Also called for sound that was cut off, which is no longer waited for.
                 guard let self, let first = self.pending.firstIndex(where: { $0.id == id }), self.loudspeaker?.isRunning == true else { return }
                 self.pending.remove(at: first)
+                self.check()
                 self.checkSilence()
             }
         }
     }
 
     private func checkSilence() {
-        if pending.isEmpty, lock.withLock({ waiting == 0 }) { onSilence?() }
+        guard pending.isEmpty, let (line, whole) = lock.withLock({ () -> (Int, Bool)? in
+            guard waiting == 0 else { return nil }
+            return (lines, heard.end())
+        }) else { return }
+        onSilence?(line, whole)
     }
 
     private func switchOn() -> Bool {

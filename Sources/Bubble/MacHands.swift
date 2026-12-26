@@ -34,6 +34,8 @@ enum RiskRules {
         var shop = false
         /// For dragging: there was no time to look at everything it would take hold of.
         var unseen = false
+        /// A browser is in front, but Bubble read nothing of its page. Whatever is pressed there may pay.
+        var unread = false
     }
 
     // MARK: Word lists. "x*" matches the start of a word; words in other alphabets match anywhere.
@@ -306,9 +308,16 @@ enum RiskRules {
         "продължи", "продължете", "потвърди", "потвърдете", "завърши", "продолжить", "подтвердить", "завершить", "继续", "确认"].map(fold))
     private static let shopTalk = ["add to cart", "add to bag", "add to basket", "shopping cart", "your cart", "your basket", "your bag", "checkout", "buy now", "place order", "your order", "subtotal", "shipping", "delivery", "in stock",
         "warenkorb", "versand", "lieferung", "zwischensumme", "carrito", "envío", "cesta", "panier", "livraison", "sous-total", "carrello", "spedizione", "winkelwagen", "koszyk", "количка", "доставка", "корзин", "купи", "购物车", "カート", "장바구니"]
+    /// Only a shop has these, also when no price is in view.
+    private static let sellsAnyway = ["add to cart", "add to bag", "add to basket", "in den warenkorb", "añadir al carrito", "ajouter au panier", "aggiungi al carrello", "in winkelwagen", "do koszyka", "добави в количката", "добавить в корзину", "加入购物车", "カートに入れる", "장바구니에 담기"]
+    /// What counts for telling a shop: also what lies just past the edge, since the price is often further down.
+    static func shopText(_ all: [ScreenElement]) -> String { String(all.filter(\.inWeb).map(\.label).joined(separator: " | ").prefix(20_000)) }
+    /// What is on the screen counts by itself, so that a long page above it can't push it out.
+    static func isShop(_ all: [ScreenElement]) -> Bool { isShop(shopText(all.filter { $0.offscreen == nil })) || isShop(shopText(all)) }
     /// Plain searching first, because it runs before every click.
     static func isShop(_ page: String) -> Bool {
         let t = page.lowercased() as NSString
+        if sellsAnyway.contains(where: { t.range(of: $0, options: .literal).location != NSNotFound }) { return true }
         guard shopTalk.contains(where: { t.range(of: $0, options: .literal).location != NSNotFound }) else { return false }
         return page.range(of: sums, options: [.regularExpression, .caseInsensitive]) != nil
     }
@@ -326,9 +335,56 @@ enum RiskRules {
         // “15.10” alone may be a version.
         return t.range(of: "[€$£¥₽₴₹₩]|\\b(eur|euros?|usd|dollars?|gbp|chf|лв|bgn|руб|zł|kr|total|sum|amount|price|summe|betrag|preis|importe|montant|prix|totale|prezzo)\\b|\\d(eur|usd|gbp|chf|kr)\\b|итого|сумма|цена|общо", options: [.regularExpression, .caseInsensitive]) != nil
     }
+    /// No letters or digits to go by, such as an icon from a font. A single plain sign says enough: “+”.
+    static func nameless(_ label: String) -> Bool {
+        let signs = visible(label).trimmingCharacters(in: .whitespaces)
+        return words(fold(signs)).isEmpty && !(signs.count == 1 && "+-−–=%.,×÷*/‹›<>←→↓√".contains(signs))
+    }
+    /// These choose something and don't buy.
+    private static let choosers: Set = ["AXRadioButton", "AXPopUpButton", "AXSlider", "AXIncrementor", "AXDisclosureTriangle", "AXScrollBar", "AXColorWell"]
+    private static let otherJobs: Set = ["menu", "search", "close", "back", "next", "previous", "prev", "home", "help", "language", "cart", "basket", "bag", "wishlist", "favorite", "favorites", "favourite", "favourites", "heart", "like", "share",
+                                         "account", "profile", "login", "logout", "zoom", "play", "pause", "mute", "volume", "filter", "sort", "scroll", "remove", "delete", "edit", "settings", "info", "warenkorb", "suche", "schliessen", "zuruck"]
+    private static let jobFill: Set = ["icon", "button", "btn", "link", "picture", "image", "img", "photo", "slide", "svg", "nav", "navigation", "header", "toggle", "open", "show", "view", "the", "your", "my", "site", "main", "mobile", "desktop", "to", "a", "add", "item", "from", "page"]
+    private static let pictureParts: Set = ["picture", "image", "photo", "slide", "slider", "slick", "swiper", "carousel", "gallery"]
+    /// Words that go a step on. Beside one of these another name in the code proves nothing.
+    private static let goesOn: Set = ["submit", "order", "confirm", "proceed", "continue", "next", "step", "place", "complete", "finish", "accept", "go"]
+    /// Names in the code end in numbers that say nothing: “placeYourOrder1”.
+    private static func codeName(_ t: String) -> String { String(splitName(t).map { $0.isNumber ? " " : $0 }) }
+    /// Whether a tooltip or name in the code clearly says something else than buying: “menuButton”, “Next picture”. “icon7” says nothing.
+    /// A class says less than an id: “btn-info” is a colour, and “cart” may be the whole form.
+    static func saysOtherwise(_ hint: String, asClass: Bool = false) -> Bool {
+        let w = words(fold(codeName(hint))), all = Set(w)
+        var jobs = otherJobs.union(["minicart", "hamburger", "burger", "searchsubmit"]), fill = jobFill.union(pictureParts).union(["modal", "dialog", "popup", "overlay", "drawer", "bubble", "mini", "count"])
+        // The next step may be the one that pays, the next picture isn't.
+        if all.isDisjoint(with: pictureParts) { jobs.remove("next") }
+        if all.contains("search") { fill.insert("submit") }
+        if !all.isDisjoint(with: ["quantity", "qty"]) { jobs.formUnion(["plus", "minus", "increase", "decrease"]); fill.formUnion(["quantity", "qty"]) }
+        if asClass {
+            jobs.remove("info")
+            if all.isDisjoint(with: ["icon", "bubble", "drawer", "toggle", "link", "count", "mini"]) { jobs.subtract(["cart", "basket", "bag"]) }
+        }
+        return w.contains(where: jobs.contains) && w.allSatisfy { jobs.contains($0) || fill.contains($0) }
+    }
+    /// The same for everything known about it. Where money is due only its own tooltip or id counts, not its classes.
+    static func saysOtherwise(_ e: ScreenElement, due: Bool) -> Bool {
+        if saysOtherwise(e.hint) { return true }
+        let parts = e.code.components(separatedBy: " | ")
+        func goes(_ t: String) -> Bool { !Set(words(fold(codeName(t)))).isDisjoint(with: goesOn) }
+        return !due && !goes(e.hint) && parts.contains { saysOtherwise($0, asClass: true) } && !parts.contains { goes($0) && !saysOtherwise($0, asClass: true) }
+    }
+    static let notRead = "Bubble couldn't read what this button is."
+    /// Nothing of the page was read, and what has the keyboard isn't known either.
+    private static func blind(_ s: Scene) -> Bool { s.unread && s.focus.map(Nameless.isRead) != true }
+    /// What the user needs to decide about something without a name, where it may cost money.
+    private static func unnamed(_ e: ScreenElement?, _ s: Scene, _ place: String, known: String? = nil) -> Risk {
+        let title = ScreenText.clean(s.window, max: 60), on = s.app.map(isBrowser) == true && !title.isEmpty ? "on “\(title)”" : "in \(place)"
+        let what = ["AXButton": "a button", "AXMenuButton": "a button", "AXLink": "a link", "AXImage": "a picture", "AXCheckBox": "a checkbox", "AXMenuItem": "a menu item"][e?.role ?? ""]
+        let why = known ?? (blind(s) ? "Bubble can't read this page." : what == nil ? "Bubble can't tell what is there." : "Bubble can't tell what it does.")
+        return .ask("Click \(what.map { $0 + " without a name" } ?? "a spot") \(on)? \(why) \(costs)")
+    }
     /// Where the next “OK” or Return may be the one that pays.
     private static func atTill(_ s: Scene, inDialog: Bool = false, web: Bool = true) -> Bool {
-        if s.till || titleTill(s.window) { return true }
+        if s.till || blind(s) && web || titleTill(s.window) { return true }
         guard s.dialog || inDialog else { return false }
         // In an app's own window a name in quotes is a file: “Payment plan.pages”.
         return bills(web ? s.dialogText : s.dialogText.replacingOccurrences(of: "“[^”]*”", with: "", options: .regularExpression))
@@ -588,13 +644,67 @@ enum RiskRules {
         return s.dialogText.isEmpty || riskyWords.found(in: t) || moneyWords.found(in: t) || shopWords.found(in: t) || chargeWords.found(in: t) || namesPrice(t) || unread(t)
     }
 
+    /// Names in a page's code that only a paying button has. Few and plain, because code is full of short words.
+    private static let codeWords = Words("""
+    buy, buynow, purchase, pay, paynow, payment, checkout, checkoutnow, place order, placeorder, order now, ordernow, subscribe, donate, donation, paypal, applepay, googlepay, gpay, amazonpay, samsungpay, shoppay, afterpay, klarna, venmo, cashapp, \
+    place your order, placeyourorder, btn order, order btn, order button, button order, btnorder*, orderbtn*, \
+    one click, oneclick, 1 click, 1click, preorder, pre order, upgrade, renew, book now, booknow, rent now, rentnow, reserve now, buybutton*, buybtn*, btnbuy*, paybutton*, paybtn*, btnpay*, checkoutb*, orderbutton*, donatebutton*, donatebtn*, subscribebutton*, subscribebtn*, \
+    kaufen, bezahlen, bestellen, kasse, comprar, pagar, acheter, payer, acquista
+    """)
+    private static let payHosts: Set = ["pay", "payment", "payments", "buy", "checkout", "donate", "kasse"]
+    private static let paySteps: Set = ["buy", "buynow", "pay", "paynow", "payment", "payments", "purchase", "checkout", "checkoutnow", "checkouts", "subscribe", "subscription", "donate", "donation", "preorder", "upgrade", "ordernow", "placeorder",
+                                        "kaufen", "bezahlen", "bestellen", "kasse", "comprar", "pagar", "acheter", "payer", "acquista"]
+    private static let stepFill: Set = ["now", "secure", "start", "one", "click", "page", "onepage", "step", "to", "go", "your", "order", "session", "index", "html", "php", "aspx"]
+    /// Whether a link without a name leads to a place to pay. Stricter than for an address the user asked for: “/buy/1” counts, an article about it doesn't.
+    static func linkPays(_ link: String) -> Bool {
+        guard !link.isEmpty, let u = webAddress(link), let h = u.host()?.lowercased() else { return false }
+        let host = h.split(separator: ".").map(String.init), parts = u.path(percentEncoded: false).split(separator: "/").map { words(fold(splitName(String($0)))) }
+        if host.count > 2, payHosts.contains(host[0]) || host.dropLast(2).contains("checkout") { return true }
+        if host.suffix(2) == ["paypal", "me"] { return true }
+        // A part of the path that says nothing else: “/checkout”, “/buy-now”, “/subscribe.php”.
+        if parts.contains(where: { p in !p.isEmpty && p.contains(where: paySteps.contains) && p.allSatisfy { paySteps.contains($0) || stepFill.contains($0) || Int($0) != nil } }) { return true }
+        let article = parts.contains { p in p.count == 1 && ["blog", "blogs", "news", "article", "articles", "docs", "help", "support", "wiki", "guide", "guides", "forum", "press", "magazine"].contains(p[0]) }
+        return !article && pays(url(link))
+    }
+    /// Something without a name, judged by its names in the code, the link behind it and the words drawn on it.
+    static func pointsToPaying(_ e: ScreenElement, _ s: Scene) -> Bool {
+        // Each name by itself: “btn” and “order-2” side by side are only a layout.
+        if e.code.components(separatedBy: " | ").contains(where: { codeWords.found(in: splitName($0)) || codeWords.found(in: codeName($0)) }) { return true }
+        if e.link.split(separator: "\n").contains(where: { linkPays(String($0)) }) { return true }
+        // The words are judged as if they were the button's name, line by line and together.
+        let lines = e.drawn.split(whereSeparator: \.isNewline).map(String.init)
+        return (lines.count > 1 ? lines + [lines.joined(separator: " ")] : lines).contains { line in
+            var named = ScreenElement(ref: e.ref), there = s
+            named.role = "AXButton"; named.label = line; named.inWeb = true; named.inDialog = e.inDialog
+            there.element = named
+            return pays(click(there, kind: ""))
+        }
+    }
+
+    /// One question for several places or keys. The user must see everything a yes would cover. It covers one that may cost money,
+    /// the first: only that one is named, and `Agreed` stops before the next.
+    static func together(_ rules: [Risk]) -> Risk {
+        var worst = Risk.safe, questions: [String] = []
+        for (i, rule) in rules.enumerated() {
+            switch rule {
+            case .never: return rule
+            case .ask(let q): if !questions.contains(q), !pays(q) || i == paying(rules) { questions.append(q) }
+            case .minor: if worst == .safe { worst = rule }
+            case .safe, .control: break
+            }
+        }
+        return questions.isEmpty ? worst : .ask(questions.joined(separator: " "))
+    }
+    /// The one of several that a question about paying is about.
+    static func paying(_ rules: [Risk]) -> Int? { rules.firstIndex(where: pays) }
+
     static func click(_ s: Scene, kind: String) -> Risk {
         guard let app = s.app else { return .ask("Click something Bubble can't see clearly?") }
         if isPasswordManager(app) { return .never(locked) }
         let place = ScreenText.clean(app.name, max: 40)
         guard var e = s.element else {
             let question = "Click something in \(place) that Bubble can't see clearly?"
-            return isSystemPrompt(app) ? .never(locked) : atTill(s) ? .ask(question + " " + costs) : .minor(question)
+            return isSystemPrompt(app) ? .never(locked) : atTill(s) || s.shop ? unnamed(nil, s, place) : .minor(question)
         }
         if titled.contains(e.role) { e.label = ""; e.hint = "" }
         e.label = visible(e.label)
@@ -603,8 +713,9 @@ enum RiskRules {
         let harmless = harmlessWords.contains(fold(e.label).trimmingCharacters(in: .whitespaces))
         if isSystemPrompt(app) { return harmless ? .safe : .never("macOS is asking you something there, so the answer has to be yours.") }
         /// Odd, but where money is handled the user is asked.
-        let till = atTill(s, inDialog: e.inDialog, web: e.inWeb)
-        func odd(_ question: String) -> Risk { till || isBank(s) || bankNames.found(in: s.window) ? .ask(question + " " + costs) : shopWords.found(in: s.window) ? .ask(question) : .minor(question) }
+        let till = atTill(s, inDialog: e.inDialog, web: e.inWeb || e.label.isEmpty && surfaces.contains(e.role))
+        // In a shop a picture without a name may be the one that buys.
+        func odd(_ question: String) -> Risk { till || s.shop && (e.inWeb || e.label.isEmpty) && !(nameless(e.label) && saysOtherwise(e, due: till)) || isBank(s) || bankNames.found(in: s.window) ? .ask(question + " " + costs) : shopWords.found(in: s.window) ? .ask(question) : .minor(question) }
         // In a page a right click is a real press, and the page decides what it does. Elsewhere it only opens a menu.
         if e.isField { return .safe }
         if kind == "right", !e.inWeb { return surfaces.contains(e.role) && words(fold(all)).isEmpty && !isSettings(app) ? odd("Right-click a spot in \(place)?") : .safe }
@@ -623,6 +734,7 @@ enum RiskRules {
         }
         // Opening a menu in the menu bar does nothing yet.
         if e.role == "AXMenuBarItem" || harmless { return .safe }
+        if e.inWeb, nameless(e.label), !e.unread, pointsToPaying(e, s) { return unnamed(e, s, place, known: "It looks like it is for buying.") }
 
         // Long names of rows, texts and links are content, such as a headline, not a command.
         let count = words(fold(e.label)).count
@@ -633,6 +745,8 @@ enum RiskRules {
         let command = (loose ? count <= 3 : e.role == "AXLink" ? count <= 6 : true) || orders
         if command, moneyWords.found(in: all) { return .never(money) }
         if command, isBank(s), bankMoves.found(in: all) { return .never(money) }
+        // Not read is not the same as harmless. Asked in these words until a look succeeds, so a yes stays a yes.
+        if e.unread { return unnamed(e, s, place, known: notRead) }
         let button = ["AXButton", "AXLink", "AXMenuButton", "AXMenuItem"].contains(e.role)
         let link = e.role == "AXLink"
         // Many pages build their buttons from plain boxes, texts and pictures.
@@ -641,6 +755,8 @@ enum RiskRules {
         let news = words(fold(e.label)).contains("newsletter") && !namesPrice(e.label)
         let buys = !news && (boxed || command && (payWords.found(in: all) || confirmsOrder(e.label))) && !onlyAbout(e.label) && !((link || box) && reads(e.label)) || button && isPrice(e.label, link: link) || (e.role == "AXButton" || link || box && s.shop) && ordersAlone(e.label)
             || (link || box) && !news && endsInOrder(e.label) || s.shop && (button || box) && onlyGoesOn(e.label)
+        // In a shop, where money is due or on an unread page a name in the code is no name: very many buttons have one, such as “icon7”.
+        if e.inWeb || blind(s) && surfaces.contains(e.role), till || s.shop, !buys, nameless(e.label), !choosers.contains(e.role), !saysOtherwise(e, due: till) { return unnamed(e, s, place) }
         /// Added to a question that is there anyway: this click pays, or says yes where money is due.
         let bill = buys || till && !isElsewhere(e.label) ? " " + costs : ""
         if command && riskyWords.found(in: all) || buys && (button || box) {
@@ -665,6 +781,7 @@ enum RiskRules {
         if ["AXButton", "AXLink", "AXMenuButton", "AXCheckBox", "AXMenuItem"].contains(e.role) || surfaces.contains(e.role) {
             let signs = e.label.trimmingCharacters(in: .whitespaces)
             let plain = signs.count == 1 && "+-−–=%.,×÷*/‹›<>←→↓√".contains(signs)
+            if words(fold(all)).isEmpty, !plain, case .ask(let q) = odd(""), pays(q) { return unnamed(e, s, place) }
             if words(fold(all)).isEmpty, !plain { return odd(surfaces.contains(e.role) ? "Click a spot in \(place)? Bubble can't tell what it does." : "Click \(name) in \(place)? Bubble can't tell what it does.") }
             if e.role == "AXButton", e.inWeb || s.dialog || app.bundle != "com.apple.finder", words(fold(all)).joined(separator: " ").contains("arrow up") {
                 return .ask("Click \(name) in \(place)? It may send something." + bill)
@@ -773,7 +890,12 @@ enum RiskRules {
         if fold(text).range(of: "^\\s*(javascript|data|vbscript|file):", options: .regularExpression) != nil { return .never("that text would run code or open private files.") }
         guard let f = s.element ?? s.focus, f.isField else {
             let question = "Type into \(place)? Bubble can't see which field is active."
-            if atTill(s) { return .ask(question + " " + costs) }
+            // A new line or a space presses the button that has the keyboard.
+            if s.element == nil, s.focus != nil, text.contains(where: \.isWhitespace), case let r = press("space", s), pays(r) { return r }
+            // On an unread page a new line or a space presses the active button; other letters only write.
+            var read = s
+            if !text.contains(where: \.isWhitespace) { read.unread = false }
+            if atTill(read) || s.shop && text.contains(where: \.isWhitespace) { return .ask(question + " " + costs) }
             return text.contains(where: \.isNewline) || isBank(s) || bankNames.found(in: s.window) || shopWords.found(in: s.window) ? .ask(question) : .minor(question)
         }
         if isBank(s), amountWords.found(in: f.label) { return .never(money) }
@@ -803,6 +925,12 @@ enum RiskRules {
         return .safe
     }
 
+    /// Sliders that choose or show something. One word has to say what they set, since “Slide to pay” may be called just “Slider” or “Price”.
+    private static let setsWords: Set = ["volume", "range", "zoom", "min", "max", "minimum", "maximum", "brightness", "speed", "size", "quantity", "playback", "seek", "distance", "rating", "lautstarke"]
+    /// And all words have to fit, so “Slide to confirm the price” doesn't.
+    private static let sliderWords: Set = ["volume", "price", "range", "zoom", "picture", "image", "photo", "min", "max", "minimum", "maximum", "from", "to", "brightness", "speed", "size", "quantity", "playback", "seek", "progress", "distance", "rating", "slider", "level", "of", "the", "lautstarke", "preis"]
+    private static func onlySets(_ e: ScreenElement) -> Bool { let w = words(fold(visible(e.label))); return e.role == "AXSlider" && w.contains(where: setsWords.contains) && w.allSatisfy(sliderWords.contains) }
+
     static func drag(_ s: Scene, doing: String = "Drag the mouse") -> Risk {
         guard let app = s.app else { return .ask("Drag the mouse without seeing which app is in front?") }
         if isPasswordManager(app) || isSystemPrompt(app) { return .never(locked) }
@@ -812,7 +940,11 @@ enum RiskRules {
         if s.canvas, !s.dialog { return .safe }
         let question = "\(doing) in \(ScreenText.clean(app.name, max: 40))? It may move or change something."
         // “Slide to pay”, files and signatures.
-        if atTill(s) || s.unseen && isBrowser(app) || s.element.map(maysPay) == true { return .ask(question + " " + costs) }
+        // In a shop, what has no name may be the button that buys. A game's clicks land anywhere.
+        let unknown = s.shop && s.element.map { titled.contains($0.role) || nameless($0.label) && !saysOtherwise($0, due: false) || Set(words(fold($0.label))).isSubset(of: ["slider", "handle", "thumb", "progress", "level"]) && !nameless($0.label) } != false
+        if !s.unseen, let e = s.element, onlySets(e), !maysPay(e) { return .minor(question) }
+        if s.element?.unread == true { return .ask("\(question) \(notRead) \(costs)") }
+        if atTill(s) || unknown || s.unseen && isBrowser(app) || s.element.map({ maysPay($0) || nameless($0.label) && pointsToPaying($0, s) }) == true { return .ask(question + " " + costs) }
         return app.bundle == "com.apple.finder" || shopWords.found(in: s.window) || signWords.found(in: s.window) ? .ask(question) : .minor(question)
     }
 
@@ -835,24 +967,19 @@ enum RiskRules {
     private static let closeWords = Words("close, schliessen, fermer, cerrar, chiudi, fechar, sluit*, stang, luk, lukk, sulje, zamknij, kapat, закрыть, закрити, փակել, κλεισιμο, סגור, إغلاق, 关闭, 關閉, 閉じる, 닫기")
     static func saysClose(_ text: String) -> Bool { closeWords.found(in: splitName(text)) }
 
-    static func press(_ keys: String, _ s: Scene) -> Risk {
-        guard let combos = KeyCombo.parse(keys) else { return .safe }   // `run` refuses it with an explanation
-        var worst = Risk.safe, here = s
-        for (i, k) in combos.enumerated() {
+    static func press(_ keys: String, _ s: Scene) -> Risk { together(presses(keys, s)) }
+
+    /// Each key by itself.
+    static func presses(_ keys: String, _ s: Scene) -> [Risk] {
+        guard let combos = KeyCombo.parse(keys) else { return [] }   // `run` refuses it with an explanation
+        var here = s
+        return combos.enumerated().map { i, k in
             // After such a key the focus may be somewhere else.
             if i > 0, combos[i - 1].movesFocus { here.focus = nil }
             // What was just pasted isn't in the field yet, so it can't be judged.
             if k.key == "return", combos[..<i].contains(where: { $0.mods.contains(.maskCommand) && $0.key == "v" }) { here.focus = nil }
-            switch press(k, here) {
-            case .never(let why): return .never(why)
-            case .ask(let q):
-                // One yes covers all the keys, so the question names all of them.
-                if case .ask(let before) = worst { if !before.contains(q) { worst = .ask(before + " " + q) } } else { worst = .ask(q) }
-            case .minor(let q): if worst == .safe { worst = .minor(q) }
-            case .safe, .control: break
-            }
+            return press(k, here)
         }
-        return worst
     }
 
     static func press(_ k: KeyCombo, _ s: Scene) -> Risk {
@@ -868,6 +995,8 @@ enum RiskRules {
         if pastes, s.clipboardSecret { return .never("the clipboard holds something private from a password manager.") }
         if writes || pastes || k.key == "return", let f = s.focus, f.isField, terminalWords.found(in: f.label + " | " + splitName(f.hint)) { return .never(terminal) }
         func onFocus() -> Risk { var c = s; c.element = s.focus; return click(c, kind: "") }
+        // The page as a whole, or nothing known, has the keyboard: the active button may be the one that pays.
+        let lost = (blind(s) || s.shop) && (s.focus == nil || titled.contains(s.focus!.role))
 
         // The same as Return and the delete keys in many apps.
         if k.mods == .maskControl, ["m", "j", "o"].contains(k.key) { return press(KeyCombo(key: "return"), s) }
@@ -886,6 +1015,7 @@ enum RiskRules {
             if case .never = there { return there }
             if isBank(s) { return .never(money) }
             if isSettings(app) { return .never(security) }
+            if lost { return .ask("Press \(k.shown) in \(place)? Bubble can't tell which button is active. " + costs) }
             if pays(there) { return there }
             let till = atTill(s, inDialog: s.focus?.inDialog == true, web: s.focus?.inWeb ?? true)
             let submits = Risk.ask("Press \(k.shown) in \(place)? It may send or submit." + (till ? " " + costs : ""))
@@ -894,6 +1024,7 @@ enum RiskRules {
             if case .ask = there { return there }
             return (s.dialog || f.inDialog) && riskyDialog(s) ? submits : odd
         case "space" where !cmd:
+            if lost { return .ask("Press \(k.shown) in \(place)? Bubble can't tell which button is active. " + costs) }
             guard let f = s.focus else { return atTill(s) ? .ask("Press \(k.shown) in \(place)? " + costs) : odd }
             return f.isField ? .safe : onFocus()
         case "delete", "forwarddelete":
@@ -1047,6 +1178,13 @@ private struct UserWatch {
         return ([.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel].contains(where: since), since(.mouseMoved) || since(.leftMouseDragged))
     }
 
+    /// They pressed a button or moved the pointer away from where Bubble put it. A bumped desk doesn't count, nor does typing.
+    func tookMouse() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime, at = CGEvent(source: nil)?.location ?? pointer
+        func used(_ kinds: [CGEventType]) -> Bool { kinds.contains { now - Self.age($0) > since + 0.02 } }
+        return used([.leftMouseDown, .rightMouseDown, .otherMouseDown]) || used([.mouseMoved, .leftMouseDragged]) && hypot(at.x - pointer.x, at.y - pointer.y) >= 6
+    }
+
     func tookOver() -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         return Self.watched.contains { kind in
@@ -1105,6 +1243,11 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private var appWatch: Any?
     private var swallow: Any?
     private var blockedByBubble = false
+    /// Does this place lie under a part of Bubble that can be seen: the open window, the bubble, its pill or the answer box?
+    var covers: (CGPoint) -> Bool = { _ in false }
+    /// Bubble's window is as large as the screen and lets the mouse through beside its visible parts. It notices where the
+    /// pointer is only when the mouse moves, so after putting it somewhere it has to be told.
+    var lookAtPointer: () -> Void = {}
     /// The call waiting behind this one.
     var next: ToolCall?
     private var pointing = false
@@ -1396,21 +1539,58 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         return types.contains("org.nspasteboard.ConcealedType") || types.contains("com.agilebits.onepassword")
     }
 
-    /// Names what an approval was given for.
-    private func target(_ s: RiskRules.Scene) -> String {
-        let e = s.element ?? s.focus
-        return "\(s.app?.pid ?? 0)|\(e?.role ?? "")|\(e?.label ?? "")|\(e?.hint ?? "")"
+    /// Names what an approval was given for. It is told by itself, or a yes would count for any other one that looks the same.
+    func target(_ s: RiskRules.Scene) -> String {
+        guard let e = s.element ?? s.focus else { return "\(s.app?.pid ?? 0)|" }
+        let known = e.inWeb ? marks(e) : ("", "")
+        return Agreed.plain("\(s.app?.pid ?? 0)|\(e.role)|\(e.label)|\(e.hint)|\(CFHash(e.ref))") + Agreed.sign + Agreed.plain(known.0) + Agreed.sign + Agreed.plain(known.1)
+    }
+    /// The link and the id in the page's code: a page can make another button out of the same thing. The tests put in their own.
+    var marks: (ScreenElement) -> (link: String, id: String) = { e in
+        let v = ScreenReader.batch(e.ref, [kAXURLAttribute, "AXDOMIdentifier"])
+        return (e.role == "AXLink" ? (v[0] as? URL)?.absoluteString ?? "" : "", v[1] as? String ?? "")
     }
 
-    private func remember(_ call: ToolCall, _ rule: Risk, _ target: String) -> Risk {
+    /// Whether the keyboard is still where it was when a question about these keys was asked, whichever of them it was about.
+    func agreed(_ call: ToolCall, _ s: RiskRules.Scene) -> Bool {
+        guard let j = judged[call.id], case .ask = j.risk else { return true }
+        return Agreed.same(j.target.components(separatedBy: "\n")[0], target(s))
+    }
+
+    /// A yes counts for what was there when the question was asked. So judging the same call again after it changes nothing about that.
+    func remember(_ call: ToolCall, _ rule: Risk, _ target: String) -> Risk {
         let r = Control.settle(rule, tool: call.name, granted: Control.shared.granted)
+        if case .ask = r, let j = judged[call.id], j.call == call, j.risk == r { return r }
         if judged.count > 60 { judged = [:] }
         judged[call.id] = (call, r, target)
         return r
     }
 
     /// Tools that look at or touch the window in front.
+    /// Tools that click or type in the other app, or make it the one that gets the keys.
+    private static let takesKeyboard = Control.acting.subtracting(["close"])
     private static let windowTools: Set = ["read_screen", "look", "click", "type_text", "press_keys", "scroll", "drag", "play", "hold_keys", "turn", "command", "show", "sound"]
+
+    func prepare(_ call: ToolCall) async {
+        guard ["click", "type_text", "press_keys", "drag", "hold_keys", "command"].contains(call.name), mayUse(), let app = front(), RiskRules.isBrowser(app), await !isPrivate(app) else { return }
+        let mark = stop.now, arguments = call.arguments, reader = reader
+        var places: [@MainActor () async -> ScreenElement?] = []
+        /// As it is now. What is off screen is scrolled into view and looked at when it is pressed.
+        func renewed(_ e: ScreenElement?) { if let e, e.offscreen == nil { places.append { await reader.act { ScreenReader.refresh(e) } } } }
+        switch call.name {
+        case "click":
+            if let all = Self.places(call) { places = all.map { p in { await reader.act { Self.spot(p, app, ScreenReader.Around(), twice: all.count <= 5) }?.element } } }
+            else if let n = number(call) { renewed(reader.element(n)) }
+        case "drag":
+            for e in await reader.act({ Self.pressed(arguments, app: app) }) { renewed(e) }
+        default:
+            if call.name == "press_keys", KeyCombo.parse(arguments["keys"] ?? "")?.first.map(Self.pushes) != true { return }
+            if call.name == "type_text", arguments["element"] != nil || arguments["text"]?.contains(where: \.isWhitespace) != true { return }
+            if call.name == "hold_keys" { places.append { await reader.act { Self.underMouse(arguments, app: app) } } }
+            if let known = reader.latest.flatMap({ $0.app == app ? $0.focus : nil }) { renewed(known) } else { places.append { [weak self] in await self?.focus(app).element } }
+        }
+        await nameless.lookAll(places, app, reader.latest, until: uptime + 8, halted: { [stop] in stop.now != mark })
+    }
 
     func risk(of call: ToolCall) -> Risk {
         if let direct = Direct.owner(of: call.name) { return remember(call, direct.risk(of: call), "direct") }
@@ -1427,9 +1607,11 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
                     s = scene(app)
                     s.canvas = Self.onCanvas(call.arguments, app: app)
                     (s.element, s.unseen) = Self.grabbed(call.arguments, app: app)
+                    if let e = nameless.worst(Self.pressed(call.arguments, app: app), app) { s.element = e }
                 }
             }
             if call.name == "close", let why = Self.closed(call, s) { return remember(call, .never(why), "private") }
+            if call.name == "drag" { s = nameless.clued(s) }
             return remember(call, RiskRules.judge(call, s), target(s))
         }
         guard let app = front() else { return remember(call, RiskRules.judge(call, .init()), target(.init())) }
@@ -1444,8 +1626,21 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         if call.name == "press_keys", mayUse(), KeyCombo.parse(call.arguments["keys"] ?? "")?.contains(where: \.closesAll) == true {
             s.unsaved = Self.anyUnsaved(app.pid, until: uptime + 0.25)
         }
+        s = nameless.clued(s)
+        if call.name == "press_keys" { return keys(call, s) }
         return remember(call, RiskRules.judge(call, s), target(s))
     }
+
+    /// Bubble stops before a later key that may pay, so the question is only about the keys before it. Else the yes would be for nothing.
+    func keys(_ call: ToolCall, _ s: RiskRules.Scene) -> Risk {
+        let all = RiskRules.presses(call.arguments["keys"] ?? "", s), named = RiskRules.paying(all)
+        var rule = RiskRules.judge(call, s)
+        if let named, named > 0 { if case .never = rule {} else { rule = RiskRules.together(Array(all[..<named])) } }
+        return remember(call, rule, target(s) + "\n" + (named.map(String.init) ?? ""))
+    }
+
+    /// What was found out about things without a name.
+    private let nameless = Nameless()
 
     /// Opening an app or a website the user keeps private.
     static func shut(_ call: ToolCall) -> String? {
@@ -1468,13 +1663,15 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     }
 
     /// The last word, with the screen as it is now. Nil means go.
-    private func refuse(_ call: ToolCall, _ s: RiskRules.Scene, combo: KeyCombo? = nil, spot: (index: Int, target: String)? = nil) -> String? {
+    func refuse(_ call: ToolCall, _ s: RiskRules.Scene, combo: KeyCombo? = nil, key: Int = 0, spot: (index: Int, target: String)? = nil) -> String? {
         let now = Control.settle(combo.map({ RiskRules.press($0, s) }) ?? RiskRules.judge(call, s), tool: call.name, granted: Control.shared.granted)
         switch now {
         case .safe: return nil
         case .never(let why): return "Not done, Bubble never does this: \(why)"
         case .control: return Self.notAllowed
         case .ask, .minor:
+            // A double click presses twice.
+            if call.name == "click", RiskRules.kind(call.arguments["kind"]) == "double", RiskRules.pays(now) { return Agreed.once }
             guard let j = judged[call.id], j.call == call, case .ask = j.risk else {
                 return "Not done: on the screen as it is now this needs the user's OK. Call it again and Bubble will ask."
             }
@@ -1483,14 +1680,35 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
             if let spot {
                 let agreed = j.target.components(separatedBy: "\n")
                 if spot.index >= agreed.count { return "Not done: Bubble couldn't look at so many places in time, and this one needs the user's OK. Click it on its own." }
-                return agreed[spot.index] == spot.target ? nil : "Not done: what lies there changed after the user agreed. Read the screen and ask again."
+                return Agreed.refuses(place: spot.target, was: agreed[spot.index])
             }
-            if combo == nil, call.name != "open_url", j.target != target(s) { return "Not done: the screen changed after the user agreed. Read the screen and ask again." }
+            if let combo {
+                // The question named none of the keys from the later paying one on.
+                let named = j.target.components(separatedBy: "\n").last.flatMap(Int.init), unasked = named.map { $0 > 0 && key >= $0 } ?? false
+                return RiskRules.pays(now) || unasked ? Agreed.refuses(key: key, named: named, combo.shown) : nil
+            }
+            if call.name != "open_url", !Agreed.same(j.target, target(s)) { return "Not done: the screen changed after the user agreed. Read the screen and ask again." }
             return nil
         }
     }
 
     private static let notAllowed = "Bubble isn't allowed to control the Mac. Call it again and Bubble will ask."
+
+    /// Pages that showed that they sell something. The price may be scrolled away by now.
+    private var shops = Shops()
+    private var lastKey: (began: TimeInterval, pid: pid_t, key: String?)?
+
+    /// The window and the address in it, or its title where the browser doesn't tell. Two short questions, once for each reading.
+    private func pageKey(_ l: ScreenSnapshot) -> String? {
+        if let k = lastKey, k.began == l.began, k.pid == l.app.pid { return k.key }
+        var key: String?
+        if let w = Self.focusedWindow(l.app.pid) {
+            let page = ScreenReader.string(w, kAXDocumentAttribute).flatMap { $0.hasPrefix("http") ? $0.components(separatedBy: "#")[0] : nil } ?? l.window
+            if !page.isEmpty { key = "\(l.app.pid)|\(CFHash(w))|\(page)" }
+        }
+        lastKey = (l.began, l.app.pid, key)
+        return key
+    }
 
     private func scene(_ app: FrontApp) -> RiskRules.Scene {
         var s = RiskRules.Scene(app: app)
@@ -1498,9 +1716,11 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
             s.window = l.window; s.dialog = l.dialog; s.focus = l.focus
             // Only what is in view now; a long page is cut, so this stays quick.
             let page = String(l.elements.filter { $0.inWeb && $0.offscreen == nil }.map(\.label).joined(separator: " | ").prefix(20_000))
-            s.till = RiskRules.isTill(page); s.shop = RiskRules.isShop(page)
+            s.till = RiskRules.isTill(page); s.shop = RiskRules.isShop(l.elements)
+            if RiskRules.isBrowser(app), s.shop || !shops.isEmpty { s.shop = shops.isShop(now: s.shop, page: pageKey(l)) }
+            s.unread = RiskRules.isBrowser(app) && !l.elements.contains(where: Nameless.isRead)
             s.dialogText = String(l.elements.filter { $0.inDialog && $0.role != "AXMenuBarItem" }.map { $0.label + " " + $0.hint }.joined(separator: " | ").prefix(8000))
-        }
+        } else { s.unread = RiskRules.isBrowser(app) }
         return s
     }
 
@@ -1560,6 +1780,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         defer { busy = false; judged[call.id] = nil }
         do {
             if let direct = Direct.owner(of: call.name) { return try await run(call, by: direct, mark) }
+            if Self.takesKeyboard.contains(call.name) { if let why = await Typing.shared.finish({ stop.now != mark }) { throw Halt(text: why) } }
             // Also when the page changed since it was judged.
             if Self.windowTools.contains(call.name), let app = front(), await isPrivate(app) { throw Halt(text: Self.keptOut) }
             try halted(mark)
@@ -1644,17 +1865,24 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         case "wait": return try await outcome(since: uptime, mark, limit: Self.number(a["seconds"], or: 3, in: 0.1...15))
         case "open_app": return try await openApp(a["name"] ?? "", mark, asked)
         case "open_url":
+            if let why = await Typing.shared.finish({ stop.now != mark }) { throw Halt(text: why) }
             if let no = refuse(call, .init()) { throw Halt(text: no) }
             guard let u = RiskRules.webAddress(a["url"] ?? "") else { throw Halt(text: "Only http and https addresses can be opened.") }
             let t = uptime
-            let how = NSWorkspace.OpenConfiguration()
-            how.activates = true
+            let how = NSWorkspace.OpenConfiguration(), starts = Opening.hasToStart(NSWorkspace.shared.urlForApplication(toOpen: u))
+            how.activates = !starts
             lastDelay = uptime - asked
             let opened = try await started(mark, limit: 10) { NSWorkspace.shared.open(u, configuration: how, completionHandler: $0) }
             guard let opened else { throw Halt(text: "The browser is still starting. Wait for it, don't open the page again.") }
             guard let app = opened.app else { throw Halt(text: "The address could not be opened.") }
             try halted(mark)
             let browser = app.localizedName ?? "The browser"
+            if starts, let url = app.bundleURL {
+                if let why = await Typing.shared.finish({ stop.now != mark }) {
+                    throw Halt(text: why == Typing.why ? "The page was opened in \(browser), behind Bubble, because the user is writing to Bubble right now. Don't open it again." : why)
+                }
+                _ = try await started(mark, limit: 5) { Opening.forward(url, $0) }
+            }
             guard mayUse() else { return "Opened \(u.host() ?? "the page")." }
             // Whatever comes next, such as keys, must not land in the app that was in front before.
             guard try await inFront(app, mark, limit: 3) else {
@@ -1811,6 +2039,8 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     /// Nil when it is done, else a few words on why not.
     func sounded(_ rule: Sounds.Rule) async -> String? {
         guard !active, !busy else { return nil }    // Bubble is in the middle of something else.
+        // A sound counts now or not at all, so there is no waiting for someone who is typing.
+        guard !Typing.shared.busy else { return "You were typing, so I left it." }
         guard Control.shared.always, mayUse(), let app = front(), let wanted = rule.app, let window = rule.window else { return "I can't do that right now." }
         guard app.pid == wanted.pid, let now = await quietly({ Self.focusedWindow(app.pid) }), CFEqual(now, window) else { return "That's another window." }
         let place = await focus(app)
@@ -1892,7 +2122,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         try await waitForUser(mark)
         try meant(app)
         if let no = refuse(call, scene(app)) { throw Halt(text: no) }
-        handOver(to: app)
+        try handOver(to: app)
         guardBubble()
         blockedByBubble = false
         let live = try await LiveWindow(app.pid, near: await reader.act { ScreenReader.window(of: AXUIElementCreateApplication(app.pid)).flatMap(Self.frame) })
@@ -1903,7 +2133,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         defer {
             follow()
             Task { await live.stop() }
-            if moved, let back { CGWarpMouseCursorPosition(back); user.acted(pointer: back) }
+            if moved { putBack(back) }
         }
         sent(asked)
         let steady = { [weak self] () throws -> MacHands in
@@ -1926,6 +2156,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
                 let me = try steady()
                 let at = try live.place(p)
                 guard Self.onScreen(at), Self.owner(at: at) == app.pid else { throw Halt(text: "The game is covered by another window.") }
+                if !UserWatch.shared { moved = true; try await me.reach(at, mark) }
                 // The same judgement as for a single click, so an ad, a shop or a form is never pressed at this speed.
                 let click = ToolCall(id: call.id, name: "click", arguments: ["at": "\(Int(p.x * 1000)),\(Int(p.y * 1000))", "kind": right ? "right" : ""])
                 guard let spot = await me.reader.act({ Self.spot(CGPoint(x: p.x * 1000, y: p.y * 1000), app, ScreenReader.Around(), twice: false) }) else { throw Halt(text: "The game window is gone.") }
@@ -1941,6 +2172,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
                 if !UserWatch.shared { me.post(.mouseMoved, at: at) }
                 try? await Task.sleep(for: .milliseconds(4))
                 _ = try steady()
+                if !UserWatch.shared { try me.unhidden(at) }
                 await me.press(at: at, clicks: 1, right: right, hold: 10, to: app.pid)
                 if me.blockedByBubble { throw Halt(text: "Bubble's own window is over the game. Ask the user to move it.") }
             },
@@ -1998,7 +2230,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         return l.count <= 2 || Double(l) != nil || ["start", "next", "play", "try again", "new game", "restart", "continue", "go", "reset", "play again", "keep going"].contains(l)
     }
 
-    private func sent(_ asked: TimeInterval) { lastDelay = uptime - asked; user.acted() }
+    private func sent(_ asked: TimeInterval) { lastDelay = uptime - asked; user.acted(); nameless.pressed() }
 
     private static let unchanged = "Nothing on the screen changed so far."
 
@@ -2140,10 +2372,11 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
             return try await click(places, call, app, kind, mark, asked)
         }
         guard RiskRules.tidy(call.arguments["element"]) != "" else { throw Halt(text: "Say what to click: “element” with a number from the screen text, or “at” with a place in the window such as 500,300.") }
-        let e = try await fresh(call)
+        let e = try await nameless.follow(try await fresh(call), app, reader.latest, halted: { [stop] in stop.now != mark }, element: { $0 }, again: { try await fresh(call) })
         guard e.enabled else { throw Halt(text: "“\(e.label)” is disabled right now.") }
         var s = scene(app); s.element = e
         s.clipboardSecret = Self.clipboardIsSecret()
+        s = nameless.clued(s)
         if let no = refuse(call, s) { throw Halt(text: no) }
         try check(mark)
         if !e.frame.isNull { point(at: CGPoint(x: e.frame.midX, y: e.frame.midY), pressing: true) }
@@ -2220,6 +2453,11 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private func mouse(on e: ScreenElement, app: FrontApp, clicks: Int, right: Bool, _ mark: Int, _ asked: TimeInterval) async throws {
         let ref = e.ref, p = CGPoint(x: e.frame.midX, y: e.frame.midY)
         guard Self.onScreen(p), Self.owner(at: p) == app.pid else { throw Halt(text: "That spot is hidden or covered by another window. Use another way.") }
+        let back = UserWatch.shared ? nil : CGEvent(source: nil)?.location
+        var moved = back != nil && (covers(p) || Self.landsInBubble(p))
+        defer { if moved { putBack(back) } }
+        // First of all, so that everything below is looked at right before the click.
+        if moved { try await reach(p, mark) }
         let clear = await reader.act { () -> Bool in
             var hit: AXUIElement?
             guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(app.pid), Float(p.x), Float(p.y), &hit) == .success, let hit else { return true }
@@ -2238,11 +2476,13 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         try check(mark)
         guardBubble()
         blockedByBubble = false
-        let back = UserWatch.shared ? nil : CGEvent(source: nil)?.location
+        if back != nil { try unhidden(p); moved = true }
         sent(asked)
         await press(at: p, clicks: clicks, right: right, to: app.pid)
-        if let back { CGWarpMouseCursorPosition(back); user.acted(pointer: back) }
-        if blockedByBubble { throw Halt(text: "Bubble's own window is over that spot, so nothing was clicked. Ask the user to move it.") }
+        if blockedByBubble {
+            throw Halt(text: clicks > 1 ? "Bubble's own window came over that spot, so perhaps only one of the clicks arrived. Look before trying again."
+                       : "Bubble's own window is over that spot, so nothing was clicked. Ask the user to move it.")
+        }
     }
 
     /// The mouse button itself. Nothing here can throw or return early, so a stop never leaves the button pressed.
@@ -2281,8 +2521,10 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     // MARK: Click a place
 
     /// A place in the window and what lies there right now.
-    private struct Spot: @unchecked Sendable {
+    struct Spot: @unchecked Sendable {
         var at: CGPoint
+        /// The same, from the corner of the window.
+        var inside = CGPoint.zero
         var window: AXUIElement
         var title = ""
         var dialog = false
@@ -2323,7 +2565,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         nothing.role = "AXUnknown"
         let e = ScreenReader.hit(at, in: root, around, error: &error) ?? nothing
         let sub = v[3] as? String ?? ""
-        return Spot(at: at, window: window, title: ScreenText.clean(v[2] as? String ?? ""), dialog: v[4] as? Bool == true || sub == kAXDialogSubrole || sub == kAXSystemDialogSubrole,
+        return Spot(at: at, inside: CGPoint(x: at.x - f.minX, y: at.y - f.minY), window: window, title: ScreenText.clean(v[2] as? String ?? ""), dialog: v[4] as? Bool == true || sub == kAXDialogSubrole || sub == kAXSystemDialogSubrole,
                     unsaved: e.subrole == kAXCloseButtonSubrole && unsaved(window), silent: error == .cannotComplete, element: e)
     }
 
@@ -2331,49 +2573,77 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         var s = scene(app)
         s.window = spot.title; s.dialog = spot.dialog; s.unsaved = spot.unsaved; s.element = spot.element
         s.clipboardSecret = Self.clipboardIsSecret()
-        return s
+        if Nameless.isRead(spot.element) { s.unread = false }
+        return nameless.clued(s)
     }
 
     /// One line per place: what a yes was given for.
-    private func target(_ spot: Spot, _ s: RiskRules.Scene, _ rule: Risk) -> String {
-        var asks = false
-        if case .ask = rule { asks = true }
-        let f = spot.element.frame
-        return "\(asks ? "ask" : "-")|\(target(s))|\(spot.title)|\(Int(spot.at.x)),\(Int(spot.at.y))|" + (f.isNull || f.isInfinite ? "" : "\(f)")
+    func target(_ spot: Spot, _ s: RiskRules.Scene, _ rule: Risk) -> String {
+        var asks = "-"
+        if case .ask = rule { asks = RiskRules.pays(rule) ? "pay" : "ask" }
+        // A button counts wherever it is by now: pages shift a little while the user reads the question. In something large, such as
+        // a drawing or a whole page, the place matters.
+        let e = spot.element, f = Nameless.applies(e) || Nameless.isButtonSized(e.frame) || e.frame.isNull || e.frame.isInfinite ? "" : "\(e.frame)"
+        return Agreed.plain("\(asks)|\(spot.title)|\(Int(spot.inside.x)),\(Int(spot.inside.y))|\(f)|") + target(s)
+    }
+
+    /// Under Bubble's own window nobody can see what lies there, so there is nothing to say yes to: refused before a question is asked.
+    func judge(_ spot: Spot, _ call: ToolCall, _ s: RiskRules.Scene) -> (Risk, String) {
+        if !UserWatch.shared, covers(spot.at) { return (.never("Bubble's own window is over that spot. Move or fold it, then ask again."), "") }
+        let rule = RiskRules.judge(call, s)
+        return (rule, target(spot, s, rule))
     }
 
     /// For judging, on the main thread, so it takes a bounded time. Each place is judged again right before its click.
     private func judgePlaces(_ places: [CGPoint], _ call: ToolCall, _ app: FrontApp) -> (Risk, String) {
         let end = uptime + 0.25, around = ScreenReader.Around()
-        var worst = Risk.safe, questions: [String] = [], targets: [String] = []
+        var rules: [Risk] = [], targets: [String] = []
         for (i, p) in places.enumerated() {
             guard i == 0 || uptime < end else { break }
             guard let spot = Self.spot(p, app, around, twice: places.count <= 5) else { return (RiskRules.judge(call, scene(app)), "") }
-            let s = scene(spot, app), rule = RiskRules.judge(call, s)
-            targets.append(target(spot, s, rule))
-            switch rule {
-            case .never: return (rule, "")
-            case .ask(let q): if !questions.contains(q) { questions.append(q) }
-            case .minor: if worst == .safe { worst = rule }
-            case .safe, .control: break
-            }
+            let (rule, target) = judge(spot, call, scene(spot, app))
+            targets.append(target)
+            if case .never = rule { return (rule, "") }
+            rules.append(rule)
         }
-        // The user must see everything a yes would cover.
-        return (questions.isEmpty ? worst : .ask(questions.joined(separator: " ")), targets.joined(separator: "\n"))
+        return (RiskRules.together(rules), Agreed.places(targets).joined(separator: "\n"))
     }
 
     private func click(_ places: [CGPoint], _ call: ToolCall, _ app: FrontApp, _ kind: String, _ mark: Int, _ asked: TimeInterval) async throws -> String {
         try meant(app)
-        handOver(to: app)
+        /// What lies there, looked at closely when it has no name.
+        func look(_ p: CGPoint, _ soFar: String = "") async throws -> Spot {
+            func find(_ twice: Bool) async throws -> Spot {
+                guard front()?.pid == app.pid else { throw Halt(text: "Another app came to the front, so Bubble stopped.\(soFar)") }
+                guard let spot = await reader.act({ Self.spot(p, app, ScreenReader.Around(), twice: twice) }) else { throw Halt(text: "There is no window to click in.\(soFar)") }
+                return spot
+            }
+            return try await nameless.follow(try await find(true), app, reader.latest, halted: { [stop] in stop.now != mark }, element: { $0.element }, again: { try await find(false) })
+        }
+        // All of them are judged before the first is pressed. So nothing is pressed twice because a later one needs a question.
+        for (i, p) in places.enumerated() {
+            let spot = try await look(p)
+            try unchanged(app, mark)
+            guard places.count > 1 else { break }
+            let s = scene(spot, app)
+            // Here it stops later, before the second one that may cost money. What comes after that isn't pressed in this call.
+            if RiskRules.pays(RiskRules.judge(call, s)), let j = judged[call.id], Agreed.isLater(i, j.target) { break }
+            if let no = refuse(call, s, spot: (i, target(spot, s, RiskRules.judge(call, s)))) { throw Halt(text: no + " Nothing was clicked.") }
+        }
+        try handOver(to: app)
         guardBubble()
         let back = UserWatch.shared ? nil : CGEvent(source: nil)?.location
         var window: AXUIElement?, done = 0, moved = false, name = ""
-        defer { if moved, let back { CGWarpMouseCursorPosition(back); user.acted(pointer: back) } }
+        defer { if moved { putBack(back) } }
         for p in places {
-            let soFar = done > 0 ? " \(done) of \(places.count) places were clicked." : ""
+            let soFar = done > 0 ? " The first \(done) of \(places.count) places were clicked: leave them out next time." : ""
             try check(mark, soFar)
-            guard front()?.pid == app.pid else { throw Halt(text: "Another app came to the front, so Bubble stopped.\(soFar)") }
-            guard let spot = await reader.act({ Self.spot(p, app, ScreenReader.Around(), twice: true) }) else { throw Halt(text: "There is no window to click in.\(soFar)") }
+            var spot = try await look(p, soFar)
+            if !UserWatch.shared, Self.onScreen(spot.at), Self.owner(at: spot.at) == app.pid {
+                moved = true
+                // It took a moment, so what lies there is looked at again before it is judged.
+                if try await reach(spot.at, mark, soFar) { spot = try await look(p, soFar) }
+            }
             // The places were meant for the window that was there at first.
             if let window, !CFEqual(window, spot.window) { throw Halt(text: "Another window opened, so Bubble stopped.\(soFar) Read the screen again.") }
             window = spot.window
@@ -2382,7 +2652,9 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
                 throw Halt(text: "The place \(Int(p.x)),\(Int(p.y)) is hidden, covered by another window or off the screen.\(soFar)")
             }
             let s = scene(spot, app)
-            if let no = refuse(call, s, spot: (done, target(spot, s, RiskRules.judge(call, s)))) { throw Halt(text: no + soFar) }
+            if let no = refuse(call, s, spot: (done, target(spot, s, RiskRules.judge(call, s)))) {
+                throw Halt(text: (done > 0 ? no.replacingOccurrences(of: "Call it again", with: "Call click with only the places that are left") : no) + soFar)
+            }
             try check(mark, soFar)
             point(at: spot.at, pressing: true)
             blockedByBubble = false
@@ -2392,13 +2664,71 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
             if !UserWatch.shared { post(.mouseMoved, at: spot.at) }
             try? await Task.sleep(for: .milliseconds(8))
             try check(mark, soFar)
+            if !UserWatch.shared { try unhidden(spot.at, soFar) }
             await press(at: spot.at, clicks: kind == "double" ? 2 : 1, right: kind == "right", to: app.pid)
-            if blockedByBubble { throw Halt(text: "Bubble's own window is over that spot, so it wasn't clicked.\(soFar) Ask the user to move it.") }
+            nameless.pressed()
+            if blockedByBubble { throw Halt(text: "Bubble's own window is over that spot, so \(kind == "double" ? "perhaps only one of the clicks arrived. Look before trying again" : "it wasn't clicked").\(soFar) Ask the user to move it.") }
             done += 1
             name = spot.element.label
             if done < places.count { try? await Task.sleep(for: .milliseconds(20)) }   // with the rest after the click about 40
         }
         return places.count > 1 ? "Clicked \(places.count) places." : name.isEmpty ? "Clicked there." : "Clicked “\(name)”."
+    }
+
+    /// A place on the way counts too, not only the corners of a line.
+    func crossesBubble(_ line: [CGPoint]) -> Bool {
+        line.contains(where: covers) || zip(line, line.dropFirst()).contains { a, b in
+            let n = max(1, Int((hypot(b.x - a.x, b.y - a.y) / 4).rounded(.up)))
+            return (1...n).contains { covers(CGPoint(x: a.x + (b.x - a.x) * Double($0) / Double(n), y: a.y + (b.y - a.y) * Double($0) / Double(n))) }
+        }
+    }
+
+    /// Would a mouse button pressed there right now land in a window of Bubble's? macOS is asked, so this is how it really is.
+    private static func landsInBubble(_ p: CGPoint) -> Bool {
+        guard let app = NSApp, let top = NSScreen.screens.first?.frame.maxY else { return false }
+        // Counts from the bottom.
+        return app.window(withWindowNumber: NSWindow.windowNumber(at: CGPoint(x: p.x, y: top - p.y), belowWindowWithWindowNumber: 0)) != nil
+    }
+
+    private func unhidden(_ p: CGPoint, _ soFar: String = "") throws {
+        guard covers(p) || Self.landsInBubble(p) else { return }
+        throw Halt(text: "Bubble's own window is over that spot, so nothing was sent there.\(soFar) Ask the user to move it.")
+    }
+
+    /// Before the mouse is used at a place. Under Bubble it is refused, because the user can't see what lies there. Beside it, the
+    /// window may still catch the mouse because the user's pointer rests on it: then the pointer goes there first, and only when macOS
+    /// says that the window lets the mouse through does it go on. Nothing has been sent until then. True when that took a moment.
+    @discardableResult private func reach(_ p: CGPoint, _ mark: Int, _ soFar: String = "") async throws -> Bool {
+        guard covers(p) || Self.landsInBubble(p) else { return false }
+        if !covers(p) {
+            CGWarpMouseCursorPosition(p)
+            user.acted(pointer: p)
+            let end = uptime + 0.3
+            repeat {
+                lookAtPointer()
+                if covers(p) { break }
+                if !Self.landsInBubble(p) { return true }
+                try? await Task.sleep(for: .milliseconds(5))
+                try check(mark, soFar)
+            } while uptime < end
+        }
+        try unhidden(p, soFar)
+        return true
+    }
+
+    /// The pointer goes back to where the user left it, and Bubble's window follows, so it catches the mouse again if that is on it.
+    private func putBack(_ back: CGPoint?) {
+        guard let back else { return }
+        // Not out of their hand: whoever has taken the mouse meanwhile keeps it where it is.
+        if !user.tookMouse() {
+            CGWarpMouseCursorPosition(back)
+            user.acted(pointer: back)
+        }
+        lookAtPointer()
+        // Right after a click or a line macOS may still count the button as pressed, and then the window changes nothing.
+        Task { [weak self] in
+            for wait in [20, 60, 150] { try? await Task.sleep(for: .milliseconds(wait)); self?.lookAtPointer() }
+        }
     }
 
     /// Bubble must never press its own buttons, above all not the one that approves an action.
@@ -2414,8 +2744,10 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     // MARK: Keyboard
 
     /// Bubble's chat may hold the keyboard while another app is in front. Hand it back.
-    private func handOver(to app: FrontApp) {
+    private func handOver(to app: FrontApp) throws {
         guard app.pid != getpid(), let me = NSApp else { return }
+        // They may have started typing to Bubble while it was still looking at the window.
+        if Typing.shared.busy { throw Halt(text: Typing.why) }
         if let w = me.keyWindow { w.orderOut(nil); w.orderFrontRegardless() }
         if me.isActive, let a = NSRunningApplication(processIdentifier: app.pid) {
             me.yieldActivation(to: a)
@@ -2454,22 +2786,50 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         return (keys, left, right)
     }
 
+    /// What has the keyboard, with a closer look when it is something without a name: Return and space press it.
+    private func closer(_ now: (element: ScreenElement?, window: String, dialog: Bool), _ app: FrontApp, _ mark: Int) async -> (element: ScreenElement?, window: String, dialog: Bool) {
+        await nameless.follow(now, app, reader.latest, halted: { [stop] in stop.now != mark }, element: { $0.element }, again: { await focus(app) })
+    }
+
+    /// A closer look can take half a second. So the first one comes before `handOver`, or what the person types to Bubble
+    /// meanwhile would go to the other app. It only finds clues: what is pressed is read and judged again afterwards.
+    private func unchanged(_ app: FrontApp, _ mark: Int) throws {
+        if Typing.shared.busy { throw Halt(text: Typing.why) }
+        try check(mark)
+        guard front()?.pid == app.pid else { throw Halt(text: "Another app came to the front, so nothing was done.") }
+    }
+
+    /// Keys that press what has the keyboard.
+    nonisolated private static func pushes(_ k: KeyCombo) -> Bool { ["return", "space"].contains(k.key) || k.mods == .maskControl && ["m", "j", "o"].contains(k.key) }
+
     private func gameReady(_ call: ToolCall, _ app: FrontApp) async throws {
         try meant(app)
         if IsSecureEventInputEnabled() { throw Halt(text: "A password field may be active, so nothing was pressed.") }
-        let now = await focus(app)
+        let now = await closer(await focus(app), app, stop.now)
+        guard front()?.pid == app.pid else { throw Halt(text: "Another app came to the front, so nothing was pressed.") }
         var s = scene(app)
         s.window = now.window; s.dialog = now.dialog || s.dialog; s.focus = now.element
         let arguments = call.arguments
-        if call.name == "hold_keys" { s.element = await reader.act { Self.underMouse(arguments, app: app) } }
+        if call.name == "hold_keys" {
+            let mark = stop.now, first = await reader.act { Self.underMouse(arguments, app: app) }
+            s.element = await nameless.follow(first, app, reader.latest, halted: { [stop] in stop.now != mark }, element: { $0 }, again: { await reader.act { Self.underMouse(arguments, app: app) } })
+            try unchanged(app, mark)
+        }
+        s = nameless.clued(s)
         if let no = refuse(call, s) { throw Halt(text: no) }
+        if RiskRules.pays(RiskRules.judge(call, s)) {
+            let lines = (call.arguments["lines"] ?? "").split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }.reduce(0) { $0 + 1 + Agreed.pushes(String($1), field: false) }   // Return, and the spaces
+            let held = Self.heldKeys(call.arguments["keys"] ?? "").map { ($0.left || $0.right ? 1 : 0) + ($0.keys.contains("space") ? 1 : 0) } ?? 0
+            if lines > 1 || held > 1 { throw Halt(text: Agreed.once) }
+        }
         if layout.isEmpty { layout = KeyCombo.codes() }
-        handOver(to: app)
+        try handOver(to: app)
         guardBubble()
     }
 
     private func hold(_ call: ToolCall, _ mark: Int, _ asked: TimeInterval) async throws -> String {
         guard let app = front() else { throw Halt(text: "No app is in front.") }
+        if let no = Agreed.refuses(held: call.arguments["keys"] ?? "", in: app) { throw Halt(text: no) }
         guard let wanted = Self.heldKeys(call.arguments["keys"] ?? "") else {
             throw Halt(text: "Only playing keys can be held: letters, digits, space, shift, ctrl, tab, arrows, leftmouse, rightmouse, joined by +.")
         }
@@ -2486,11 +2846,15 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
                 else { throw Halt(text: "The key “\(key)” isn't on this keyboard.") }
             }
         }
+        let at = CGEvent(source: nil)?.location ?? .zero, mouse = wanted.left || wanted.right
+        // The button goes down where the pointer is.
+        if mouse { try await reach(at, mark) }
         try check(mark)
         guard front()?.pid == app.pid else { throw Halt(text: "Another app came to the front, so nothing was held.") }
+        if mouse { try unhidden(at) }
+        blockedByBubble = false
         sent(asked)
         // From here to the last line nothing throws or returns, so no key or button can stay down.
-        let at = CGEvent(source: nil)?.location ?? .zero
         func key(_ code: CGKeyCode, down: Bool) {
             let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
             let modifier = code == CGKeyCode(kVK_Shift) || code == CGKeyCode(kVK_Control)
@@ -2519,6 +2883,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         for code in codes.reversed() { key(code, down: false) }
         user.acted(pointer: at)
         if stop.now != mark || Task.isCancelled { throw Halt(text: "Stopped. Every key was let go.") }
+        if mouse, blockedByBubble { throw Halt(text: "Bubble's own window came under the pointer, so the mouse button wasn't held. Ask the user to move it.") }
         return "Held \(call.arguments["keys"] ?? "") for \(String(format: "%.1f", seconds)) s.\(cut)"
     }
 
@@ -2641,7 +3006,8 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
             let ref = e.ref
             await reader.act { _ = AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
         }
-        handOver(to: app)
+        if text.contains(where: \.isWhitespace) { _ = await closer(await focus(app), app, mark); try unchanged(app, mark) }
+        try handOver(to: app)
         var now = await focus(app)
         if let e = s.element {
             func there() -> Bool { now.element.map { CFEqual($0.ref, e.ref) } ?? false }
@@ -2654,9 +3020,16 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
             }
             s.element = now.element
         }
+        if text.contains(where: \.isWhitespace) {
+            now = await closer(now, app, mark)
+            guard front()?.pid == app.pid else { throw Halt(text: "Another app came to the front, so nothing was typed.") }
+        }
         // What counts is where the keyboard really goes.
         s.focus = now.element; s.window = now.window; s.dialog = now.dialog || s.dialog
         if let no = refuse(call, s) { throw Halt(text: no) }
+        if RiskRules.pays(RiskRules.judge(call, s)), Agreed.pushes(text, field: now.element?.isField == true) > 1 {
+            throw Halt(text: now.element?.isField == true ? "Not done: several new lines could send something that costs money more than once. Leave them out." : "Not done: Bubble can't see a text field there, so typing this could press a button that costs money more than once. Click the field first.")
+        }
         if now.element == nil, IsSecureEventInputEnabled() { throw Halt(text: "A password field may be active, so nothing was typed.") }
         try check(mark)
         if call.arguments["element"] == nil { pointAtFocus(now.element, app) }
@@ -2757,19 +3130,29 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         }
         try meant(app)
         if layout.isEmpty { layout = KeyCombo.codes() }
-        handOver(to: app)
-        var pressed = 0
+        if let k = combos.first, Self.pushes(k) { _ = await closer(await focus(app), app, mark); try unchanged(app, mark) }
+        try handOver(to: app)
+        var pressed = 0, paid = false
         for k in combos {
             let soFar = pressed > 0 ? " \(pressed) of \(combos.count) keys were pressed." : ""
             try check(mark, soFar)
             guard front()?.pid == app.pid else { throw Halt(text: "Another app came to the front, so Bubble stopped.\(soFar)") }
-            let now = await focus(app)
+            var now = await focus(app)
+            if Self.pushes(k) {
+                now = await closer(now, app, mark)
+                guard front()?.pid == app.pid else { throw Halt(text: "Another app came to the front, so Bubble stopped.\(soFar)") }
+            }
             var s = scene(app)
             s.window = now.window; s.dialog = now.dialog || (pressed == 0 && s.dialog); s.focus = now.element
             if k.closesAll { s.unsaved = await reader.act { Self.anyUnsaved(app.pid, until: uptime + 1) } }
             s.clipboardSecret = Self.clipboardIsSecret()
-            if let no = refuse(call, s, combo: k) { throw Halt(text: no + soFar) }
-            if pressed == 0, case .ask = RiskRules.press(k, s), let j = judged[call.id], j.target != target(s) {
+            s = nameless.clued(s)
+            // The same keys again would move on to something else.
+            if let no = refuse(call, s, combo: k, key: pressed) { throw Halt(text: (pressed > 0 ? no.replacingOccurrences(of: "Call it again", with: "Press \(k.shown) on its own") : no) + soFar) }
+            let rule = RiskRules.press(k, s)
+            if paid, Self.pushes(k), let no = Agreed.refuses(afterPaying: rule, k.shown) { throw Halt(text: no + soFar) }
+            if RiskRules.pays(rule) { paid = true }
+            if pressed == 0, !agreed(call, s) {
                 throw Halt(text: "Not done: the active field changed after the user agreed. Read the screen and ask again.")
             }
             if now.element == nil, k.key.count == 1, k.mods.subtracting(.maskShift).isEmpty, IsSecureEventInputEnabled() {
@@ -2787,6 +3170,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
                 post(0, k.mods, text: Array(written.utf16), to: app.pid)
             } else { throw Halt(text: "The key “\(k.key)” isn't on this keyboard.\(soFar)") }
             if pressed == 0 { sent(asked) }
+            nameless.pressed()
             pressed += 1
             // The app needs a breath to move its focus, or the next check looks at the old one.
             if pressed < combos.count { try? await Task.sleep(for: .milliseconds(8)) }
@@ -2811,17 +3195,21 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         var area = window
         if call.arguments["element"] != nil { area = try await fresh(call).frame.intersection(window) }
         guard !area.isNull, area.width > 0 else { throw Halt(text: "That element isn't visible.") }
-        let p = CGPoint(x: area.midX, y: area.midY)
+        // The middle, or where Bubble lies over it, another place in the same column.
+        guard let p = [0.5, 0.3, 0.7, 0.15, 0.85].map({ CGPoint(x: area.midX, y: area.minY + area.height * $0) }).first(where: { !covers($0) }) else {
+            throw Halt(text: "Bubble's own window is over that spot. Ask the user to move it.")
+        }
         guard Self.owner(at: p) == app.pid else { throw Halt(text: "That spot is hidden or covered by another window.") }
         try check(mark)
         point(at: p, pressing: false)
         guardBubble()
         blockedByBubble = false
         let back = CGEvent(source: nil)?.location
+        defer { putBack(back) }
+        try await reach(p, mark)
         // The wheel turns what lies under the real pointer, so it goes there for a moment.
         CGWarpMouseCursorPosition(p)
         user.acted(pointer: p)
-        defer { if let back { CGWarpMouseCursorPosition(back); user.acted(pointer: back) } }
         sent(asked)
         let sideways = way == "left" || way == "right"
         let length = (sideways ? window.width : window.height) * 0.8 * pages * (way == "down" || way == "right" ? -1 : 1)
@@ -2850,11 +3238,12 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         }
         try halted(mark)
         if let id = Bundle(url: url)?.bundleIdentifier, id == Bundle.main.bundleIdentifier { throw Halt(text: "That is Bubble itself.") }
+        if let why = await Typing.shared.finish({ stop.now != mark }) { throw Halt(text: why) }
         // It may have been asked for under another name.
         if Private.blocks(app: FrontApp(pid: 0, name: url.deletingPathExtension().lastPathComponent, bundle: Bundle(url: url)?.bundleIdentifier ?? "")) { throw Halt(text: Private.refusal) }
         let t = uptime, title = url.deletingPathExtension().lastPathComponent
-        let how = NSWorkspace.OpenConfiguration()
-        how.activates = true
+        let how = NSWorkspace.OpenConfiguration(), starts = Opening.hasToStart(url)
+        how.activates = !starts
         lastDelay = t - asked
         if mayUse() {
             // The click on the Dock is only shown. If the Dock is hidden, the pointer goes to the window instead.
@@ -2873,6 +3262,12 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
         let opened = try await started(mark, limit: 20) { NSWorkspace.shared.openApplication(at: url, configuration: how, completionHandler: $0) }
         guard let opened else { throw Halt(text: "\(title) is still starting. Wait for it, don't open it again.") }
         guard let app = opened.app else { throw Halt(text: "\(title) could not be opened.") }
+        if starts {
+            if let why = await Typing.shared.finish({ stop.now != mark }) {
+                throw Halt(text: why == Typing.why ? "\(title) was started, but it stays behind Bubble, because the user is writing to Bubble right now." : why)
+            }
+            _ = try await started(mark, limit: 5) { Opening.forward(app.bundleURL ?? url, $0) }
+        }
         guard try await inFront(app, mark, limit: 5) else {
             throw Halt(text: "\(title) was opened, but \(front()?.name ?? "another app") is still in front, so nothing may be typed or pressed yet.")
         }
@@ -2902,7 +3297,7 @@ private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
             try halted(mark)
             // Some apps start a second process and end the first.
             if let f = front(), f.pid == pid || (!f.bundle.isEmpty && f.bundle == app.bundleIdentifier) { return true }
-            if uptime > begin + 0.15 + Double(pushed) * 0.6, app.isFinishedLaunching {
+            if uptime > begin + 0.15 + Double(pushed) * 0.6, app.isFinishedLaunching, !Typing.shared.busy {
                 pushed += 1
                 if let me = NSApp, me.isActive { me.yieldActivation(to: app) }
                 app.activate()
@@ -3192,6 +3587,7 @@ extension MacHands {
             var no = await reader.act { Self.pressClose(tab: tab, title: t.title, in: window, pid, commandOnly: false) { stop.now != mark } }
             if no == Self.asleep, let app = NSRunningApplication(processIdentifier: pid) {
                 // Some apps switch their commands off while they are in the background.
+                if let why = await Typing.shared.finish({ stop.now != mark }) { throw Halt(text: why) }
                 app.activate()
                 if try await inFront(app, mark, limit: 1.5) {
                     no = await reader.act { Self.pressClose(tab: tab, title: t.title, in: window, pid, commandOnly: true) { stop.now != mark } }
@@ -3421,9 +3817,19 @@ extension MacHands {
             guard uptime < end else { return (first, true) }
             guard let e = named(place(p, in: f), app) else { continue }
             if RiskRules.maysPay(e) { return (e, false) }
-            if first == nil { first = e }
+            // Something without a name matters more than what has one.
+            if first == nil || RiskRules.nameless(e.label) && !RiskRules.nameless(first!.label) { first = e }
         }
         return (first, false)
+    }
+    /// What a drag would press: it begins and ends on the same thing without a name, so for the page it is a click.
+    nonisolated private static func pressed(_ arguments: [String: String], app: FrontApp) -> [ScreenElement] {
+        guard RiskRules.isBrowser(app), let f = focusedWindow(app.pid).flatMap(frame), let strokes = strokes(arguments, in: f) else { return [] }
+        let end = uptime + 0.25
+        return strokes.compactMap { line in
+            guard uptime < end, let a = line.first, let b = line.last, let e = named(place(a, in: f), app), Nameless.applies(e), e.frame.contains(place(b, in: f)) else { return nil }
+            return e
+        }
     }
     /// What a held mouse button would press.
     nonisolated private static func underMouse(_ arguments: [String: String], app: FrontApp) -> ScreenElement? {
@@ -3436,7 +3842,7 @@ extension MacHands {
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(app.pid), Float(at.x), Float(at.y), &hit) == .success, var ref = hit else { return nil }
         var first: ScreenElement?
         for _ in 0..<4 {
-            if let e = ScreenReader.extract(ref) { if RiskRules.maysPay(e) { return e }; if first == nil { first = e } }
+            if var e = ScreenReader.extract(ref) { e.inWeb = RiskRules.isBrowser(app); if RiskRules.maysPay(e) { return e }; if first == nil { first = e } }
             guard let up = ScreenReader.copy(ref, kAXParentAttribute), CFGetTypeID(up) == AXUIElementGetTypeID() else { break }
             ref = up as! AXUIElement
         }
@@ -3476,16 +3882,27 @@ extension MacHands {
         guard let app = front() else { throw Halt(text: "No app is in front.") }
         let arguments = call.arguments
         try meant(app)
-        handOver(to: app)
-        let look = await reader.act { (Self.focusedWindow(app.pid).flatMap(Self.frame), Self.onCanvas(arguments, app: app), Self.grabbed(arguments, app: app)) }
+        for e in await reader.act({ Self.pressed(arguments, app: app) }) {
+            _ = await nameless.follow(e, app, reader.latest, halted: { [stop] in stop.now != mark }, element: { $0 }, again: { await reader.act { ScreenReader.refresh(e) } ?? e })
+            try unchanged(app, mark)
+        }
+        try handOver(to: app)
+        let look = await reader.act { (Self.focusedWindow(app.pid).flatMap(Self.frame), Self.onCanvas(arguments, app: app), Self.grabbed(arguments, app: app), Self.pressed(arguments, app: app)) }
         let now = await focus(app)
         var s = scene(app)
         s.window = now.window; s.dialog = now.dialog; s.canvas = look.1; (s.element, s.unseen) = look.2
+        // Moved since it was looked at.
+        for e in look.3 where nameless.moved(e, app) { nameless.skipped(e, app) }
+        if nameless.paying(look.3, app) > 1 { throw Halt(text: Agreed.once) }
+        if let e = nameless.worst(look.3, app) { s.element = e }
+        s = nameless.clued(s)
         guard let frame = look.0 else { throw Halt(text: "There is no window to draw in.") }
         guard let strokes = Self.strokes(arguments, in: frame) else {
             throw Halt(text: "Nothing was drawn: that can't be read or goes outside the window. Use “path” with parts separated by ; and all places from 0 to 1000: “x,y x,y”, “circle x,y r”, “oval x,y rx,ry”, “arc x,y r from to” or “curve x,y x,y x,y” (at most 60 parts).")
         }
         if let no = refuse(call, s) { throw Halt(text: no) }
+        // Each of them can press something.
+        if strokes.count > 1, RiskRules.pays(RiskRules.judge(call, s)) { throw Halt(text: Agreed.once) }
         let lines = strokes.map { $0.map { Self.place($0, in: frame) } }
 
         func covered(_ line: [CGPoint]) -> Bool {
@@ -3493,6 +3910,7 @@ extension MacHands {
             return line.contains { Self.owner(at: $0, in: list) != app.pid }
         }
         guard !lines.contains(where: covered) else { throw Halt(text: "Part of that is hidden, covered by another window or outside it. Nothing was drawn.") }
+        guard !lines.contains(where: crossesBubble) else { throw Halt(text: "Bubble's own window is over a part of that, so nothing was drawn. Ask the user to move it.") }
         try check(mark)
         guardBubble()
         blockedByBubble = false
@@ -3528,15 +3946,21 @@ extension MacHands {
         }
         defer {
             letGo()
-            if let back { CGWarpMouseCursorPosition(back); user.acted(pointer: back) }
+            putBack(back)
         }
+        try await reach(lines[0][0], mark)
         sent(asked)
         for line in lines {
             try go()
+            if drawn > 0 { try await reach(line[0], mark) }
             if drawn > 0, covered(line) { throw Halt(text: "Another window came over the drawing. \(drawn) of \(lines.count) lines were drawn.") }
             post(.mouseMoved, at: line[0])
             try? await Task.sleep(for: .milliseconds(8))
             try go()
+            // Its window may have been opened or moved meanwhile. Not looked at while the button is down: letting go halfway would
+            // drop something where it doesn't belong, and macOS sends the rest of a line to the window where it began.
+            if crossesBubble(line) { throw Halt(text: "Bubble's own window came over that. \(drawn) of \(lines.count) lines were drawn.") }
+            try unhidden(line[0], " \(drawn) of \(lines.count) lines were drawn.")
             held = line[0]
             post(.leftMouseDown, at: line[0])
             // The app may need a moment to start a new line, and movement in that time is lost: half a circle went
